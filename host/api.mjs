@@ -427,9 +427,13 @@ export class TranslationAPI {
     onActivity('queued');const context = await this.context(); const provider = context.provider ?? 'chatgpt_oauth'; const key = `${context.account.id}:${context.model}`;
     const formatKey = `img:${provider}:${key}`;
     try {
-      const runImage = async (repair = false) => this.scheduler.enqueue(async signal => {
-        const layout=typeset?' Also include "regions":[{"box":[x,y,width,height],"original":"original block","translation":"translated block in the target language","align":"center","color":"#000000"}]. Coordinates are normalized to 0..1000 from the TOP LEFT of the image. Each box must tightly encompass ALL original lettering of one coherent text block, leaving surrounding artwork and speech bubble outlines outside. Group lines of the same paragraph or speech bubble into one block; separate distinct bubbles. Preserve their reading order. Translate every block. Match original alignment and lettering color. Do not include logos without readable text. Use an empty regions array only if there is no text.':'';
-        const repairNote=repair?' Previous response had invalid JSON or missing text region boxes. Return one strictly valid JSON object with every visible text block in regions.':'';
+      const runImage = async (repairMode = '') => this.scheduler.enqueue(async signal => {
+        const layout=typeset?' Also include "regions":[{"box":[x,y,width,height],"original":"original block","translation":"translated block in the target language","align":"center","color":"#000000"}]. Coordinates are normalized to 0..1000 from the TOP LEFT of the image. Each box must tightly encompass ALL original lettering of one coherent text block, leaving surrounding artwork and speech bubble outlines outside. Include stylized poster headlines, event titles, stamps, banners, speech bubbles, captions, and UI labels with readable lettering. Skip pure copyright footers (such as © Company / trademark notices) and pure watermarks that should remain untranslated. Group lines of the same paragraph or speech bubble into one block; separate distinct bubbles. Preserve their reading order. Translate every readable block. Match original alignment and lettering color. Use an empty regions array only if there is truly no readable text anywhere in the image.':'';
+        const repairNote=repairMode==='empty'
+          ?' The previous attempt returned no text regions. Look closely at the entire image including stylized graphic titles, decorative fonts, stamps, subtitles, ribbons, and banners with readable lettering, and extract every readable text block into regions.'
+          :repairMode==='format'
+          ?' Previous response had invalid JSON or missing text region boxes. Return one strictly valid JSON object with every visible text block in regions.'
+          :'';
         const schemaFormat = (provider === 'chatgpt_oauth' || provider === 'openai_api') && this.formats.get(formatKey) !== false
           ? (typeset ? IMAGE_TYPESET_FORMAT : IMAGE_TEXT_FORMAT)
           : undefined;
@@ -450,16 +454,45 @@ export class TranslationAPI {
         this.vision.set(key,'verified'); return {original:value.original,translation:value.translation,sourceLanguage:sourceLanguage(value.source_language),targetLanguage:context.targetLanguage,...(typeset?{regions}:{}),mode:'vision',model:context.model,provider};
       });
       let result;
-      try { result = await runImage(false); }
+      try { result = await runImage(''); }
       catch (err) {
-        if (['translation_format', 'image_layout'].includes(err.code)) result = await runImage(true);
+        if (['translation_format', 'image_layout'].includes(err.code)) result = await runImage('format');
         else throw err;
+      }
+      if (typeset && (!result.regions || !result.regions.length)) {
+        try {
+          const retryEmpty = await runImage('empty');
+          if (retryEmpty.regions?.length) result = retryEmpty;
+        } catch {}
       }
       const blocks=typeset?result.regions:[{original:result.original,translation:result.translation}];
       const wrong=blocks.map((block,index)=>({block,index})).filter(({block})=>targetMissing(block.original,block.translation,context.targetLanguage));
       if(wrong.length){
         const current=await this.context();if((current.provider??'chatgpt_oauth')!==provider||current.account.id!==context.account.id||current.model!==context.model||current.style!==context.style||current.reasoningEffort!==context.reasoningEffort||current.targetLanguage!==context.targetLanguage)throw new AppError('cancelled','번역 설정이 변경되어 이미지 번역을 취소했습니다.');
-        for(let offset=0;offset<wrong.length;){const batch=[];let characters=0;while(offset<wrong.length&&batch.length<LIMITS.batch&&characters+wrong[offset].block.original.length<=LIMITS.input){const entry=wrong[offset++];characters+=entry.block.original.length;batch.push(entry);}if(!batch.length)throw new AppError('input_limit','이미지 글자 영역이 너무 큽니다. 이미지를 나누어 번역해 주세요.');const fixed=await this.translate(batch.map(entry=>entry.block.original),{forceTarget:true,onActivity});batch.forEach((entry,i)=>entry.block.translation=fixed.translations[i]);}
+        for(let offset=0;offset<wrong.length;){
+          const batch=[];let characters=0;
+          while(offset<wrong.length&&batch.length<LIMITS.batch&&characters+wrong[offset].block.original.length<=LIMITS.input){const entry=wrong[offset++];characters+=entry.block.original.length;batch.push(entry);}
+          if(!batch.length)throw new AppError('input_limit','이미지 글자 영역이 너무 큽니다. 이미지를 나누어 번역해 주세요.');
+          try {
+            const fixed=await this.translate(batch.map(entry=>entry.block.original),{forceTarget:true,onActivity});
+            batch.forEach((entry,i)=>entry.block.translation=fixed.translations[i]);
+          } catch (err) {
+            if (err?.code === 'target_language' && typeset) {
+              for (const item of err.details?.partialTranslations ?? []) {
+                if (batch[item.index]) batch[item.index].block.translation = item.text;
+              }
+            } else throw err;
+          }
+        }
+      }
+      if (typeset && result.regions?.length) {
+        const validRegions = result.regions.filter(region => !targetMissing(region.original, region.translation, context.targetLanguage));
+        if (validRegions.length) {
+          result.regions = validRegions;
+          result.original = validRegions.map(r => r.original).join('\n');
+          result.translation = validRegions.map(r => r.translation).join('\n');
+          return result;
+        }
       }
       blocks.forEach(block=>requireTarget(block.original,block.translation,context.targetLanguage));result.translation=blocks.map(block=>block.translation).join('\n');return result;
     } catch(error) { if(shouldHalt(error)) this.scheduler.pause({code:error.code,message:error.message}); if(error.details?.param?.includes('image')||error.code==='vision_unsupported') this.vision.set(key,'unsupported'); throw error; }

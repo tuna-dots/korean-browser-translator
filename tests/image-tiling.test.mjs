@@ -49,3 +49,63 @@ test('wrapText wraps Korean sentences on word boundaries before splitting charac
   const lines = wrapText(fakeCtx, '오늘 방송 진짜 재밌었다', 70);
   assert.deepEqual(lines, ['오늘 방송', '진짜 재밌었다']);
 });
+
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import { Vault } from '../host/vault.mjs';
+import { Service } from '../host/service.mjs';
+
+function memCrypto() {
+  return {
+    protect: async text => Buffer.from(text, 'utf8').toString('base64'),
+    unprotect: async data => Buffer.from(data, 'base64').toString('utf8'),
+  };
+}
+
+function sseJson(obj) {
+  const payload = `data: ${JSON.stringify({ type: 'response.completed', response: { output: [{ content: [{ type: 'output_text', text: JSON.stringify(obj) }] }] } })}\n\n`;
+  return new Response(new ReadableStream({
+    start(c) { c.enqueue(new TextEncoder().encode(payload)); c.close(); },
+  }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
+
+test('image typeset preserves valid Korean regions when copyright footer stays English, and retries once when first scan returns empty regions', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'kbt-poster-'));
+  let calls = 0;
+  const fetcher = async (url, options = {}) => {
+    calls++;
+    if (calls === 1) {
+      // First scan misses stylized poster title -> empty regions
+      return sseJson({ original: '', translation: '', source_language: 'und', regions: [] });
+    }
+    if (calls === 2) {
+      // Empty-region retry detects both stylized title and copyright footer
+      const body = JSON.parse(options.body);
+      assert.match(body.input[0].content[0].text, /stylized graphic titles/i);
+      return sseJson({
+        original: '魔法少女 ヘヴィキャリバー\n© NEXON Games & Yostar',
+        translation: '마법소녀 헤비 캘리버\n© NEXON Games & Yostar',
+        source_language: 'ja',
+        regions: [
+          { box: [150, 720, 700, 140], original: '魔法少女 ヘヴィキャリバー', translation: '마법소녀 헤비 캘리버', align: 'center', color: '#ffffff' },
+          { box: [300, 940, 400, 40], original: '© NEXON Games & Yostar', translation: '© NEXON Games & Yostar', align: 'center', color: '#111111' },
+        ],
+      });
+    }
+    // Correction attempt for copyright footer still returns English copyright unchanged
+    return sseJson({ translations: [[0, 'en', '© NEXON Games & Yostar']] });
+  };
+  try {
+    const service = new Service(dir, () => {}, { vault: new Vault(dir, memCrypto()), fetcher });
+    await service.init();
+    await service.dispatch({ action: 'setProviderKey', provider: 'openai_api', apiKey: 'sk-test1234' });
+    await service.dispatch({ action: 'settings', settings: { provider: 'openai_api', model: 'gpt-4.1-mini', enabled: true } });
+    const result = await service.dispatch({ action: 'image', dataUrl: 'data:image/jpeg;base64,/9j/4AAQ', typeset: true });
+    assert.equal(result.regions.length, 1);
+    assert.equal(result.regions[0].translation, '마법소녀 헤비 캘리버');
+    assert.equal(result.translation, '마법소녀 헤비 캘리버');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

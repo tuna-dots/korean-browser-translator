@@ -1,0 +1,7 @@
+Korean Browser Translator uses:
+- Node.js: MIT license and included third-party notices. See Node-LICENSE.txt.
+- jose: MIT license, Copyright (c) Filip Skokan. Bundled into the local host; its LICENSE is included in the release build.
+- .NET runtime: MIT license, Copyright .NET Foundation and Contributors.
+
+Development-only dependencies: esbuild (MIT), happy-dom (MIT), Playwright (Apache-2.0). They are not shipped in the Chrome extension.
+This application is an independent personal project and is not an official OpenAI or Google product.

@@ -1,0 +1,98 @@
+.kbt-source { display: block !important; margin-top: 4px !important; font-size: 11px !important; font-weight: 400 !important; line-height: 1.45 !important; color: var(--kbt-source-color, #888888) !important; }
+.kbt-source * { font-size: inherit !important; font-weight: inherit !important; color: inherit !important; line-height: inherit !important; }
+.kbt-source.kbt-source-off { display: none !important; }
+.kbt-output { display: block; margin: 0; padding: 0; font: inherit; color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.kbt-output .kbt-translation-text { white-space: pre-wrap !important; }
+.kbt-output .kbt-link { color: inherit; text-decoration: underline; text-underline-offset: 0.16em; }
+.kbt-manual { display: inline-block; vertical-align: baseline; }
+.kbt-manual-block { display: block; }
+.kbt-source.kbt-manual-block p { margin-block: 0.4em !important; }
+.kbt-output .kbt-language {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  vertical-align: 1px;
+  margin-inline-end: 6px;
+  padding: 1px 5px;
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  border-radius: 5px;
+  font: 650 10px/1.4 "Pretendard Variable", Pretendard, system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  user-select: none;
+  opacity: 0.88;
+}
+.kbt-output .kbt-language svg { flex-shrink: 0; }
+.kbt-output .kbt-emoji { display: inline-block; width: 1.2em; height: 1.2em; object-fit: contain; vertical-align: -0.2em; }
+.kbt-title-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-inline-start: 10px;
+  padding: 5px 12px;
+  min-height: 30px;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.12);
+  color: #2563eb;
+  font: 650 12.5px/1.3 "Pretendard Variable", Pretendard, system-ui, "Malgun Gothic", sans-serif;
+  vertical-align: middle;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+.kbt-title-button:hover:not(:disabled) {
+  background: rgba(37, 99, 235, 0.2);
+  border-color: rgba(59, 130, 246, 0.58);
+}
+.kbt-title-button:active:not(:disabled) { transform: translateY(0.5px); }
+@media (prefers-color-scheme: dark) {
+  .kbt-title-button {
+    background: rgba(59, 130, 246, 0.18);
+    border-color: rgba(56, 189, 248, 0.36);
+    color: #7dd3fc;
+  }
+  .kbt-title-button:hover:not(:disabled) {
+    background: rgba(59, 130, 246, 0.28);
+    border-color: rgba(56, 189, 248, 0.6);
+  }
+}
+.kbt-title-button[hidden] { display: none; }
+.kbt-title-button:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+.kbt-title-button:disabled { opacity: 0.6; cursor: wait; }
+.kbt-output:has(+ .kbt-title-button) { display: inline; }
+.kbt-composer-button {
+  margin: 4px 8px;
+  padding: 5px 12px;
+  min-height: 28px;
+  font: 650 12px/1.2 "Pretendard Variable", Pretendard, system-ui, sans-serif;
+  color: inherit;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 26%, transparent);
+  border-radius: 999px;
+  cursor: pointer;
+  opacity: 0.78;
+  transition: opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+.kbt-composer-button:is(:hover, :focus-visible, :active) {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.kbt-composer-button:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+.kbt-x-composer-button {
+  position: fixed;
+  z-index: 2147483645;
+  margin: 0;
+  white-space: nowrap;
+  color: #e2f1ff;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+  opacity: 0.94;
+}
+.kbt-x-composer-button:is(:hover, :focus-visible, :active) {
+  background: rgba(30, 41, 59, 0.96);
+  border-color: rgba(56, 189, 248, 0.75);
+}
+.kbt-x-composer-button[hidden] { display: none !important; }

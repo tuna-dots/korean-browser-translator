@@ -1,0 +1,65 @@
+{
+  "manifest_version": 3,
+  "name": "한국어 번역기 — YouTube · X",
+  "version": "1.2.0",
+  "description": "YouTube 댓글·실시간 채팅, X 게시물과 웹 이미지(큰 이미지 분할 식질 포함)를 번역합니다. ChatGPT 로그인, OpenAI·Gemini·Grok·Claude API, 로컬 LLM·CLI를 지원합니다.",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "nativeMessaging",
+    "storage",
+    "contextMenus",
+    "activeTab",
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://m.youtube.com/*",
+    "https://x.com/*",
+    "https://twitter.com/*",
+    "https://pbs.twimg.com/*",
+    "https://i.ytimg.com/*",
+    "https://yt3.ggpht.com/*",
+    "https://yt3.googleusercontent.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "한국어 번역기",
+    "default_popup": "popup.html"
+  },
+  "options_page": "options.html",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*",
+        "https://x.com/*",
+        "https://twitter.com/*"
+      ],
+      "all_frames": true,
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_end"
+    }
+  ],
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArjEaRtjYWF4IcJ7I/ml+9gxcCYujXFv6WPGcn7a8P2qkNXlqmlEOpO8rMSo03hfvLRZWIGshR6ys0bxlhBptQvwamdbt6o60ok5Vk486y8WNCNOOFbqc9G1JlERqqqxukBrE6ZLonamzcDs/EZD+tZHjqb0s9gHtdt2WBAldnb7ibHx5R1n7xeNco/aE/yXd826pSpZHc5pbnejrxxmHn2XuYfHc2uodNKs3L25xPlHZSoUJQKQuo68YtZMcV9AwXVLvuYOCqfexK2GC71+Agm1BxNl94jCFNWRjaVipuoLgw68a9QeD/s+J1qJnBxRpeb0ZzQ1neVK+Va8eYo5+sQIDAQAB"
+}

@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>한국어 번역기 · 설정</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body>
+  <main class="shell shell-wide">
+    <header class="topbar">
+      <div class="brand">
+        <img src="icons/48.png" width="38" height="38" alt="">
+        <div class="brand-meta">
+          <span>한국어 번역기</span>
+          <span class="brand-sub">YouTube · X · 웹 이미지 번역 확장앱</span>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <span id="active-provider-pill" class="tag">ChatGPT 로그인</span>
+        <span id="running" class="tag" data-state="paused">확인 중</span>
+        <span id="app-version" class="tag">v1.2.0</span>
+      </div>
+    </header>
+
+    <section class="hero">
+      <span class="hero-eyebrow">ChatGPT · OpenAI · Gemini · Grok · Claude · 로컬 · CLI</span>
+      <h1>읽던 자리에서, 원하는 엔진과 언어로.</h1>
+      <p>YouTube 댓글·실시간 채팅, X 게시물과 긴 웹 이미지까지 자연스럽게 번역합니다. 원하는 AI 공급자를 고르고 탭별로 깔끔하게 설정해 보세요.</p>
+    </section>
+
+    <div id="feedback" class="status" role="status" aria-live="polite"></div>
+
+    <div class="workspace">
+      <nav class="settings-nav" role="tablist" aria-label="설정 카테고리">
+        <button class="nav-item" type="button" role="tab" data-tab="provider" aria-selected="true" aria-controls="panel-provider">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+          <span class="nav-text"><strong>연결 · 공급자</strong><span>ChatGPT · 4사 API · 로컬 · CLI</span></span>
+        </button>
+        <button class="nav-item" type="button" role="tab" data-tab="translation" aria-selected="false" aria-controls="panel-translation">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></svg>
+          <span class="nav-text"><strong>번역 · 모델</strong><span>출력 언어 · 모델 · 문체 · 크기</span></span>
+        </button>
+        <button class="nav-item" type="button" role="tab" data-tab="automation" aria-selected="false" aria-controls="panel-automation">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+          <span class="nav-text"><strong>자동 번역</strong><span>사이트 · 통계 · 요청량 제한</span></span>
+        </button>
+        <button class="nav-item" type="button" role="tab" data-tab="image" aria-selected="false" aria-controls="panel-image">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+          <span class="nav-text"><strong>이미지 · 식질</strong><span>큰 이미지 분할 · 화질 · OCR</span></span>
+        </button>
+        <button class="nav-item" type="button" role="tab" data-tab="guide" aria-selected="false" aria-controls="panel-guide">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+          <span class="nav-text"><strong>안내 · 정보</strong><span>우클릭 · 설치 · 개인정보</span></span>
+        </button>
+      </nav>
+
+      <div class="settings-main">
+        <!-- TAB 1: Provider & Connection -->
+        <div id="panel-provider" class="tab-panel" role="tabpanel">
+          <section class="card">
+            <div class="card-head">
+              <div class="card-title">
+                <span class="card-num" aria-hidden="true">1</span>
+                <h2>번역 공급자 선택</h2>
+              </div>
+              <small>원하는 방식 하나를 골라 연결하세요</small>
+            </div>
+
+            <div id="provider-grid" class="provider-grid" role="group" aria-label="번역 공급자 목록">
+              <button class="provider-card" type="button" data-provider="chatgpt_oauth" aria-pressed="true">
+                <div class="provider-card-top"><span class="provider-badge">구독 로그인</span><span class="provider-dot" data-dot="chatgpt_oauth"></span></div>
+                <strong>ChatGPT 로그인</strong>
+                <small>공식 OAuth 구독 계정</small>
+              </button>
+              <button class="provider-card" type="button" data-provider="openai_api" aria-pressed="false">
+                <div class="provider-card-top"><span class="provider-badge">API</span><span class="provider-dot" data-dot="openai_api"></span></div>
+                <strong>OpenAI API</strong>
+                <small>GPT · o-시리즈 직접 호출</small>
+              </button>
+              <button class="provider-card" type="button" data-provider="gemini_api" aria-pressed="false">
+                <div class="provider-card-top"><span class="provider-badge">API</span><span class="provider-dot" data-dot="gemini_api"></span></div>
+                <strong>Google Gemini</strong>
+                <small>Gemini 2.5 Flash · Pro</small>
+              </button>
+              <button class="provider-card" type="button" data-provider="grok_api" aria-pressed="false">
+                <div class="provider-card-top"><span class="provider-badge">API</span><span class="provider-dot" data-dot="grok_api"></span></div>
+                <strong>xAI Grok</strong>
+                <small>Grok 3 · Vision 지원</small>
+              </button>
+              <button class="provider-card" type="button" data-provider="claude_api" aria-pressed="false">
+                <div class="provider-card-top"><span class="provider-badge">API</span><span class="provider-dot" data-dot="claude_api"></span></div>
+                <strong>Anthropic Claude</strong>
+                <small>Claude Sonnet · Haiku</small>
+              </button>
+              <button class="provider-card" type="button" data-provider="local_llm" aria-pressed="false">
+                <div class="provider-card-top"><span class="provider-badge">로컬</span><span class="provider-dot" data-dot="local_llm"></span></div>
+                <strong>로컬 LLM</strong>
+                <small>Ollama · LM Studio · vLLM</small>
+              </button>
+              <button class="provider-card" type="button" data-provider="cli" aria-pressed="false">
+                <div class="provider-card-top"><span class="provider-badge">CLI</span><span class="provider-dot" data-dot="cli"></span></div>
+                <strong>로컬 AI CLI</strong>
+                <small>Codex · Gemini · Claude CLI</small>
+              </button>
+            </div>
+
+            <input id="provider" type="hidden" value="chatgpt_oauth">
+
+            <!-- Sub-panel: ChatGPT OAuth -->
+            <div id="section-chatgpt_oauth" class="provider-detail">
+              <p id="account-status" class="account-pill">연결 상태를 확인하고 있습니다…</p>
+              <div class="field">
+                <label for="accounts">저장된 계정</label>
+                <select id="accounts"><option value="">계정을 연결해 주세요</option></select>
+              </div>
+              <div class="actions">
+                <button id="login" class="primary" type="button">Continue with ChatGPT</button>
+                <button id="relogin" type="button">다시 로그인</button>
+                <button id="logout" class="subtle" type="button">로그아웃</button>
+                <button id="cancel-login" class="subtle" type="button" hidden>로그인 취소</button>
+              </div>
+              <div class="note-box">
+                <small>로그인과 구독 사용 동의는 별개입니다. 구독에도 사용 한도가 있으며, 실제 접근 가능 여부는 계정 연결 후 확인됩니다.</small>
+                <div><a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">ChatGPT 사용량·앱 권한 관리</a></div>
+                <small>추가 유료 크레딧 사용을 원하지 않으면 ChatGPT 설정에서 이 앱의 크레딧 사용을 꺼 주세요. 이 앱은 다른 유료 API 경로로 자동 전환하지 않습니다.</small>
+              </div>
+            </div>
+
+            <!-- Sub-panel: Cloud API Keys (OpenAI / Gemini / Grok / Claude) -->
+            <div id="section-api" class="provider-detail" hidden>
+              <div class="row">
+                <div>
+                  <h3 id="api-provider-title">OpenAI API 키</h3>
+                  <small id="api-provider-desc">API 키를 Windows DPAPI 암호화 저장소에만 안전하게 보관합니다.</small>
+                </div>
+                <span id="api-key-badge" class="tag">미등록</span>
+              </div>
+              <div class="field">
+                <label for="apiKeyInput">API 키 입력</label>
+                <div class="key-row">
+                  <input id="apiKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk-...">
+                  <button id="save-api-key" class="primary" type="button">키 저장</button>
+                  <button id="clear-api-key" class="subtle" type="button">키 삭제</button>
+                </div>
+                <small>키는 로컬 보조 프로그램의 Windows 사용자 암호화 파일에만 저장되며 브라우저 저장소나 로그에는 기록되지 않습니다.</small>
+              </div>
+              <div class="note-box">
+                <div><a id="api-docs-link" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">API 키 발급 페이지 열기</a></div>
+                <small>키를 저장한 뒤 ‘번역 · 모델’ 탭에서 모델 목록을 새로고침하고 원하는 모델을 선택하세요.</small>
+              </div>
+            </div>
+
+            <!-- Sub-panel: Local LLM -->
+            <div id="section-local_llm" class="provider-detail" hidden>
+              <div class="row">
+                <div>
+                  <h3>로컬 OpenAI 호환 서버</h3>
+                  <small>PC나 로컬 네트워크에서 실행 중인 Ollama, LM Studio, vLLM 서버에 직접 연결합니다.</small>
+                </div>
+                <span id="local-key-badge" class="tag">키 없음</span>
+              </div>
+              <div class="field">
+                <label for="localEndpoint">서버 주소 (OpenAI 호환 Base URL)</label>
+                <input id="localEndpoint" type="url" placeholder="http://127.0.0.1:11434/v1" value="http://127.0.0.1:11434/v1">
+                <div class="chip-row">
+                  <button class="chip" type="button" data-endpoint="http://127.0.0.1:11434/v1">Ollama (11434)</button>
+                  <button class="chip" type="button" data-endpoint="http://127.0.0.1:1234/v1">LM Studio (1234)</button>
+                  <button class="chip" type="button" data-endpoint="http://127.0.0.1:8000/v1">vLLM (8000)</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="localApiKeyInput">로컬 서버 API 키 (선택)</label>
+                <div class="key-row">
+                  <input id="localApiKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="인증이 필요한 서버만 입력">
+                  <button id="save-local-key" type="button">키 저장</button>
+                  <button id="clear-local-key" class="subtle" type="button">키 삭제</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Sub-panel: Local AI CLI -->
+            <div id="section-cli" class="provider-detail" hidden>
+              <div class="row">
+                <div>
+                  <h3>로컬 AI CLI 연결</h3>
+                  <small>PC에 설치된 Codex, Gemini, Claude CLI를 로컬 보조 프로그램이 표준 입력으로 호출합니다.</small>
+                </div>
+                <button id="detect-cli" class="subtle" type="button">설치 상태 확인</button>
+              </div>
+              <div id="cli-detected" class="chip-row" aria-live="polite"></div>
+              <div class="pair field">
+                <div>
+                  <label for="cliPreset">CLI 프리셋</label>
+                  <select id="cliPreset">
+                    <option value="codex">Codex CLI (codex exec -)</option>
+                    <option value="gemini">Gemini CLI (gemini -p "")</option>
+                    <option value="claude">Claude Code CLI (claude -p)</option>
+                    <option value="custom">사용자 지정 CLI</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="cliCommand">실행 명령 또는 전체 경로 (선택)</label>
+                  <input id="cliCommand" type="text" placeholder="비우면 프리셋 기본 명령 사용">
+                </div>
+              </div>
+              <div class="field">
+                <label for="cliArgs">추가 명령줄 인자 (선택)</label>
+                <input id="cliArgs" type="text" placeholder="예: --sandbox read-only">
+                <small>프롬프트는 명령줄이 아니라 표준 입력(stdin)으로 안전하게 전달됩니다. 이미지 번역은 ‘이미지 · 식질’ 탭에서 Windows 로컬 OCR 방식을 선택하면 CLI와 함께 사용할 수 있습니다.</small>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- TAB 2: Translation & Model -->
+        <div id="panel-translation" class="tab-panel" role="tabpanel" hidden>
+          <section class="card">
+            <div class="card-head">
+              <div class="card-title">
+                <span class="card-num" aria-hidden="true">2</span>
+                <h2>모델과 번역 설정</h2>
+              </div>
+            </div>
+            <div>
+              <label for="targetLanguage">출력 언어</label>
+              <select id="targetLanguage" aria-describedby="targetLanguage-note"><option value="ko">한국어</option></select>
+              <small id="targetLanguage-note">기본 한국어입니다. 댓글·채팅·제목·선택 텍스트·이미지 식질에 함께 적용됩니다. 언어 배지는 원문의 언어를 표시합니다.</small>
+            </div>
+            <div class="field">
+              <label for="model">번역 모델</label>
+              <select id="model"><option value="">공급자 연결 후 선택</option></select>
+              <small id="model-note">연결한 공급자의 모델 목록을 불러옵니다. 사용할 모델을 선택하세요.</small>
+              <div id="custom-model-wrap" class="field" hidden>
+                <label for="customModel">모델 ID 직접 입력 (선택)</label>
+                <input id="customModel" type="text" placeholder="목록에 없는 최신 모델이나 로컬 모델명 입력 (예: qwen3:8b)">
+                <small>직접 입력하면 드롭다운 대신 입력한 모델 ID가 저장됩니다. CLI 모드에서는 비워 두면 CLI 기본 모델을 사용합니다.</small>
+              </div>
+              <div class="actions">
+                <button id="refresh-models" type="button">모델 목록 새로고침</button>
+                <button id="test-model" type="button">짧은 번역 확인</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="reasoningEffort">추론 강도</label>
+              <select id="reasoningEffort" aria-describedby="reasoning-note"><option value="default">모델 기본값 · 기존 동작 유지</option></select>
+              <small id="reasoning-note" role="status">모델을 선택하면 지원하는 추론 강도가 표시됩니다.</small>
+            </div>
+            <div class="pair field">
+              <div>
+                <label for="style">번역 문체</label>
+                <select id="style">
+                  <option value="default">기본형 · 자연스러운 표현</option>
+                  <option value="faithful">원문충실형 · 표현과 말투 유지</option>
+                  <option value="community">커뮤형 · 익숙한 커뮤니티 말투</option>
+                </select>
+                <small>문체를 변경하면 페이지의 기존 번역도 갱신됩니다.</small>
+              </div>
+              <div>
+                <label for="fontSize">번역문 최소 글자 크기 (px)</label>
+                <input id="fontSize" type="number" min="12" max="28" value="16">
+                <small>기본 16px이며 원문은 아래에 11~12px 회색으로 표시합니다.</small>
+              </div>
+            </div>
+            <div class="sample">
+              <small>문체 예시 · 한국어 기준</small>
+              <p id="style-example">오늘 방송 진짜 좋았어요. 다음 방송도 기대할게요!</p>
+              <small>This stream was amazing. Can't wait for the next one!</small>
+            </div>
+            <div id="test-result" class="status field" role="status"></div>
+          </section>
+        </div>
+
+        <!-- TAB 3: Automation & Limits -->
+        <div id="panel-automation" class="tab-panel" role="tabpanel" hidden>
+          <section class="card">
+            <div class="card-head">
+              <div class="card-title">
+                <span class="card-num" aria-hidden="true">3</span>
+                <h2>자동 번역</h2>
+              </div>
+            </div>
+            <div class="check-list">
+              <label class="check"><input id="enabled" type="checkbox"><span>자동 번역 사용</span></label>
+              <label class="check"><input id="youtube" type="checkbox"><span>YouTube 댓글·실시간 채팅</span></label>
+              <label class="check"><input id="x" type="checkbox"><span>X 게시물·프로필 소개·커뮤니티 메모</span></label>
+              <label class="check"><input id="autoExpandText" type="checkbox"><span>접힌 본문 ‘더보기’ 자동 펼치기</span></label>
+              <label class="check"><input id="autoExpandReplies" type="checkbox"><span>X 게시물의 접힌 하위 답글 자동 펼치기</span></label>
+              <label class="check"><input id="showOriginal" type="checkbox"><span>번역문 아래 작은 회색 원문 표시</span></label>
+            </div>
+
+            <div class="field">
+              <label for="autoDomains">추가 자동 번역 사이트</label>
+              <textarea id="autoDomains" rows="4" placeholder="reddit.com&#10;example.com" aria-describedby="autoDomains-note autoDomains-error"></textarea>
+              <small id="autoDomains-note">도메인 또는 페이지 주소를 한 줄에 하나씩 입력하세요. 사이트에서 우클릭 → 이 사이트 자동 번역 켜기로 바로 등록할 수도 있습니다.</small>
+              <small id="autoDomains-error" class="error" role="alert"></small>
+            </div>
+
+            <div class="field metrics">
+              <div class="metric"><b id="requests">0</b><span>이번 연결 요청</span></div>
+              <div class="metric"><b id="cacheHits">0</b><span>중복 절약</span></div>
+              <div class="metric"><b id="queued">0</b><span>대기 항목</span></div>
+            </div>
+            <small>숫자는 이 앱의 로컬 처리 기록입니다. 실제 사용량은 각 공급자 콘솔에서 확인하세요.</small>
+
+            <details id="request-limits">
+              <summary>요청량 제한 · 캐시 관리</summary>
+              <div class="pair field">
+                <div class="limit-item">
+                  <label for="requestsPerMinute">분당 요청</label>
+                  <input id="requestsPerMinute" type="number" min="1" max="30" value="12" aria-describedby="requestsPerMinute-state">
+                  <button id="requestsPerMinuteUnlimited" class="limit-toggle" data-limit-toggle type="button" aria-pressed="false" aria-controls="requestsPerMinute">한도 끄기</button>
+                  <small id="requestsPerMinute-state">입력한 한도를 적용합니다.</small>
+                </div>
+                <div class="limit-item">
+                  <label for="batchSize">묶음당 항목</label>
+                  <input id="batchSize" type="number" min="1" max="24" value="12" aria-describedby="batchSize-state">
+                  <button id="batchSizeUnlimited" class="limit-toggle" data-limit-toggle type="button" aria-pressed="false" aria-controls="batchSize">한도 끄기</button>
+                  <small id="batchSize-state">요청 한 번에 함께 보낼 댓글 개수입니다.</small>
+                </div>
+              </div>
+              <div class="pair field">
+                <div class="limit-item">
+                  <label for="maxQueue">최대 대기 항목</label>
+                  <input id="maxQueue" type="number" min="12" max="300" value="120" aria-describedby="maxQueue-state">
+                  <button id="maxQueueUnlimited" class="limit-toggle" data-limit-toggle type="button" aria-pressed="false" aria-controls="maxQueue">한도 끄기</button>
+                  <small id="maxQueue-state">입력한 한도를 적용합니다.</small>
+                </div>
+                <div class="limit-item">
+                  <label for="maxConcurrent">동시 요청</label>
+                  <input id="maxConcurrent" type="number" min="1" max="4" value="2" aria-describedby="maxConcurrent-state">
+                  <button id="maxConcurrentUnlimited" class="limit-toggle" data-limit-toggle type="button" aria-pressed="false" aria-controls="maxConcurrent">한도 끄기</button>
+                  <small id="maxConcurrent-state">입력한 한도를 적용합니다.</small>
+                </div>
+              </div>
+              <p class="field"><small>각 한도를 따로 끄거나 다시 켠 뒤 설정을 저장하세요. 묶음 크기는 최대 24개이며 첫 묶음은 최대 3개입니다.</small></p>
+              <div class="actions"><button id="clear-cache" class="subtle" type="button">캐시 비우기</button></div>
+            </details>
+          </section>
+        </div>
+
+        <!-- TAB 4: Image & Typesetting -->
+        <div id="panel-image" class="tab-panel" role="tabpanel" hidden>
+          <section class="card">
+            <div class="card-head">
+              <div class="card-title">
+                <span class="card-num" aria-hidden="true">4</span>
+                <h2>이미지 번역 · 큰 이미지 식질</h2>
+              </div>
+            </div>
+            <div class="pair">
+              <div>
+                <label for="imageMode">인식 방식</label>
+                <select id="imageMode">
+                  <option value="vision">선택 모델의 이미지 입력 (Vision)</option>
+                  <option value="ocr">Windows 로컬 OCR → 텍스트 번역</option>
+                </select>
+                <small id="vision-status">모델 이미지 지원은 실제 이미지 요청 후 확인됩니다.</small>
+              </div>
+              <div>
+                <label for="imageQuality">이미지 전송 화질 · 속도</label>
+                <select id="imageQuality">
+                  <option value="fast">빠름 · 1280px JPEG (속도 우선)</option>
+                  <option value="balanced">균형 · 1600px JPEG (권장)</option>
+                  <option value="high">고화질 · 2048px JPEG (작은 글씨용)</option>
+                </select>
+                <small>JPEG 최적화로 업로드 용량을 줄이고 응답 속도를 높입니다.</small>
+              </div>
+            </div>
+
+            <div class="check-list field">
+              <label class="check"><input id="imageTiling" type="checkbox"><span>큰 이미지·세로 긴 만화 자동 분할 번역 (스크롤 캡처 포함)</span></label>
+            </div>
+            <small>이미지가 화면 안에 다 들어오지 않아도 자동으로 원본 로드 또는 스크롤 다중 캡처 후, 긴 이미지를 조각내어 선명하게 번역·식질합니다. 식질 툴바도 스크롤을 따라 화면 안에 고정됩니다.</small>
+
+            <div class="field">
+              <label for="ocrLanguage">로컬 OCR 언어</label>
+              <select id="ocrLanguage"><option value="">Windows 기본 언어</option></select>
+              <small>설치된 OCR 언어만 표시합니다. 로컬 OCR 모드는 이미지가 기기에 남고 인식된 텍스트만 전송합니다.</small>
+            </div>
+            <div class="actions">
+              <button id="image-open" class="primary" type="button">이미지 파일 선택·번역 열기</button>
+            </div>
+          </section>
+        </div>
+
+        <!-- TAB 5: Guide & Privacy -->
+        <div id="panel-guide" class="tab-panel" role="tabpanel" hidden>
+          <section class="card">
+            <div class="card-head">
+              <div class="card-title">
+                <span class="card-num" aria-hidden="true">5</span>
+                <h2>우클릭 번역 · 설치 안내</h2>
+              </div>
+            </div>
+            <p class="muted">일반 페이지에서 우클릭하면 전체 페이지 번역을, 드래그 후 우클릭하면 선택 텍스트 번역을, 이미지 우클릭으로 화면보다 큰 이미지까지 바로 식질할 수 있습니다.</p>
+            <details id="setup-help" open>
+              <summary>설치·연결 안내</summary>
+              <div class="step"><b>1</b><p>배포 폴더의 <strong>설치.cmd</strong>를 실행해 로컬 보조 프로그램을 등록합니다.</p></div>
+              <div class="step"><b>2</b><p><strong>chrome://extensions</strong>(또는 <strong>whale://extensions</strong>)에서 개발자 모드를 켜고 <strong>압축해제된 확장 프로그램을 로드합니다</strong>를 눌러 <strong>extension</strong> 폴더를 선택합니다.</p></div>
+              <div class="step"><b>3</b><p>‘연결 · 공급자’ 탭에서 ChatGPT 로그인, API 키, 로컬 LLM 또는 CLI를 연결하고 ‘번역 · 모델’에서 모델을 고른 뒤 저장합니다.</p></div>
+            </details>
+            <div class="note-box">
+              <small><strong>보안 및 개인정보:</strong> OAuth 토큰과 모든 API 키는 로컬 보조 프로그램의 Windows 사용자 전용 DPAPI 암호화 저장소(<code>%LOCALAPPDATA%\KoreanBrowserTranslator\credentials.dpapi</code>)에만 보관합니다. 번역 대상 텍스트와 이미지는 사용자가 직접 선택한 공급자로만 전송됩니다.</small>
+            </div>
+          </section>
+        </div>
+
+        <!-- Sticky Global Action Bar -->
+        <div class="save-bar">
+          <span id="save-hint" class="save-bar-hint">설정을 변경한 뒤 저장 버튼을 눌러 적용하세요.</span>
+          <div class="actions">
+            <button id="pause" type="button">일시 정지</button>
+            <button id="save" class="primary" type="button">설정 저장·번역 시작</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="footer">한국어 번역기 · 인증 정보와 API 키는 Windows 사용자별 암호화 저장소에만 보관되며, 캐시는 메모리에만 유지됩니다.</footer>
+  </main>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

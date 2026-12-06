@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>한국어 번역기</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="is-popup">
+  <main class="popup">
+    <header class="popup-header">
+      <div class="brand">
+        <img src="icons/48.png" alt="" width="34" height="34">
+        <div class="brand-meta">
+          <h1>한국어 번역기</h1>
+          <span class="brand-sub">YouTube · X · 웹 이미지 번역</span>
+        </div>
+      </div>
+      <span id="running" class="tag" data-state="paused">연결 확인 중</span>
+    </header>
+
+    <div class="popup-info">
+      <div class="popup-info-item">
+        <span class="popup-info-label">공급자 · 모델</span>
+        <div class="popup-info-value"><span id="provider-chip" class="popup-provider-chip">ChatGPT</span><small id="model">확인 중…</small></div>
+      </div>
+      <div class="popup-info-lang">
+        <span class="popup-info-label">출력 언어</span>
+        <strong id="target-language" class="popup-info-value">한국어</strong>
+      </div>
+    </div>
+
+    <div id="feedback" class="status" role="status" aria-live="polite"></div>
+
+    <section class="popup-control">
+      <label for="style">번역 문체</label>
+      <select id="style">
+        <option value="default">기본형 · 자연스러운 표현</option>
+        <option value="faithful">원문충실형 · 표현과 말투 유지</option>
+        <option value="community">커뮤형 · 익숙한 커뮤니티 말투</option>
+      </select>
+      <div class="actions">
+        <button id="toggle" class="primary" type="button">번역 시작</button>
+        <button id="settings" type="button">설정 열기</button>
+      </div>
+    </section>
+
+    <section class="field card">
+      <h2>현재 페이지</h2>
+      <div class="popup-grid">
+        <button id="page" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h6M7 16h8"/></svg>
+          <span>전체 번역</span>
+        </button>
+        <button id="selection" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M9 12h6M12 9v6"/></svg>
+          <span>선택 번역</span>
+        </button>
+        <button id="image" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+          <span>이미지 번역</span>
+        </button>
+        <button id="restore" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          <span>원문으로 보기</span>
+        </button>
+      </div>
+    </section>
+
+    <p class="popup-footnote">번역문 아래 작은 회색 원문을 표시합니다. 화면보다 큰 이미지도 우클릭으로 바로 식질할 수 있습니다.</p>
+  </main>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>한국어 번역기 · 이미지와 선택 텍스트</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body>
+  <main class="shell result-shell">
+    <header class="topbar">
+      <div class="brand">
+        <img src="icons/48.png" width="36" height="36" alt="">
+        <div class="brand-meta">
+          <span>한국어 번역기</span>
+          <span class="brand-sub">이미지 · 선택 텍스트 번역</span>
+        </div>
+      </div>
+      <a class="topbar-link" href="options.html">설정</a>
+    </header>
+
+    <section class="hero">
+      <span class="hero-eyebrow">이미지 식질 · 텍스트 번역</span>
+      <h1 id="title">이미지 속 글자, 한국어로.</h1>
+      <p>인식할 이미지를 확인한 뒤 번역하세요. 선택한 모델의 이미지 입력 또는 Windows 로컬 OCR을 사용할 수 있습니다.</p>
+    </section>
+
+    <div id="feedback" class="status" role="status" aria-live="polite"></div>
+
+    <section id="image-input" class="card">
+      <div class="dropzone">
+        <div class="dropzone-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        </div>
+        <label for="file">이미지 파일 선택</label>
+        <small>PNG · JPEG · WebP · GIF / 최대 20MB · 인식 전에 크기를 줄이고 PNG 또는 JPEG로 변환합니다.</small>
+        <input id="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+      </div>
+      <img id="preview" class="preview" alt="번역할 이미지 미리보기" hidden>
+      <div class="field">
+        <label for="mode">이미지 인식 방식</label>
+        <select id="mode">
+          <option value="vision">선택 모델의 이미지 입력</option>
+          <option value="ocr">Windows 로컬 OCR 후 텍스트 번역</option>
+        </select>
+      </div>
+      <label class="check field"><input id="typeset" type="checkbox" checked><span>이미지에 번역문 식질하기</span></label>
+      <div class="actions">
+        <button id="translate" class="primary" type="button" disabled>
+          <span class="idle">이 이미지 번역</span>
+          <span class="progress">이미지 인식·번역 중…</span>
+        </button>
+      </div>
+      <p class="field"><small>로컬 OCR을 선택하면 이미지는 기기에 남고 인식된 텍스트만 번역 요청에 사용합니다. 모델 인식은 미리보기 이미지를 OpenAI로 전송합니다.</small></p>
+    </section>
+
+    <section id="result" class="card field" hidden>
+      <div class="card-head">
+        <h2>번역 결과</h2>
+        <div id="language"></div>
+      </div>
+      <div id="translation" class="result-text"></div>
+      <small id="original" class="original-text"></small>
+      <div class="actions">
+        <button id="copy" type="button">번역 복사</button>
+      </div>
+    </section>
+
+    <section id="typeset-result" class="card field" hidden>
+      <div class="card-head">
+        <h2>식질 미리보기·보정</h2>
+      </div>
+      <div id="typeset-editor"></div>
+    </section>
+  </main>
+  <script type="module" src="result.js"></script>
+</body>
+</html>

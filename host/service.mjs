@@ -58,7 +58,15 @@ export class Service {
         const nextProvider=update.provider??prevProvider;
         const nextModel=update.model??state.settings.model;
         const info=providerInfo(nextProvider);
-        if(info.supportsReasoning)validateReasoning(nextModel,update.reasoningEffort??state.settings.reasoningEffort??'default');
+        if(info.supportsReasoning){
+          const targetEffort=update.reasoningEffort??state.settings.reasoningEffort??'default';
+          if(nextProvider!==prevProvider&&update.reasoningEffort===undefined){
+            try{validateReasoning(nextModel,targetEffort);}
+            catch{update.reasoningEffort='default';}
+          }else{
+            validateReasoning(nextModel,targetEffort);
+          }
+        }
         else if(update.reasoningEffort&&update.reasoningEffort!=='default')update.reasoningEffort='default';
         if(nextProvider==='chatgpt_oauth'&&update.model&&!(await this.api.models()).some(m=>m.slug===update.model)) throw new AppError('model_missing','선택한 모델을 현재 계정에서 사용할 수 없습니다.');
         const providerChanged=nextProvider!==prevProvider||(update.localEndpoint!==undefined&&update.localEndpoint!==state.settings.localEndpoint)||(update.cliPreset!==undefined&&update.cliPreset!==state.settings.cliPreset)||(update.cliCommand!==undefined&&update.cliCommand!==state.settings.cliCommand)||(update.cliArgs!==undefined&&update.cliArgs!==state.settings.cliArgs);

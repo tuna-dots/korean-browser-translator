@@ -343,7 +343,7 @@ for (const card of document.querySelectorAll('.provider-card')) {
     if (next !== prev) {
       const remembered = status?.settings?.providerModels?.[next] ?? PROVIDER_MAP[next].defaultModel ?? '';
       try {
-        const saved = await host('settings', { settings: { provider: next, model: remembered, enabled: false } });
+        const saved = await host('settings', { settings: { provider: next, model: remembered, reasoningEffort: 'default', enabled: false } });
         status = saved;
         if ($('customModel')) $('customModel').value = '';
         await loadModels(true, true).catch(() => {});
@@ -351,6 +351,7 @@ for (const card of document.querySelectorAll('.provider-card')) {
         setDirty(true);
         feedback(`${PROVIDER_MAP[next].name} 공급자로 전환했습니다. 모델 확인 후 ‘설정 저장·번역 시작’을 눌러 주세요.`);
       } catch (e) {
+        updateProviderUI(prev);
         feedback(e.message, true);
       }
     }
@@ -387,6 +388,14 @@ $('save-image-key')?.addEventListener('click', () => action($('save-image-key'),
   renderState(state);
   await loadImageModels(true);
   feedback(`${providerInfo(target).name} 키를 저장하고 사용 가능한 모델 목록을 불러왔습니다.`);
+}));
+$('clear-image-key')?.addEventListener('click', () => action($('clear-image-key'), async () => {
+  const target = $('imageKeyTarget')?.value;
+  if (!['gemini_api', 'openai_api'].includes(target)) throw new Error('삭제할 이미지 API 공급자를 선택해 주세요.');
+  const state = await host('setProviderKey', { provider: target, apiKey: '' });
+  $('imageKeyInput').value = '';
+  renderState(state);
+  feedback(`${providerInfo(target).name} 키를 삭제했습니다. 기본 텍스트 공급자는 그대로 유지됩니다.`);
 }));
 
 $('clear-api-key').onclick = () => action($('clear-api-key'), async () => {

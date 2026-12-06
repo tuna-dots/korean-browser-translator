@@ -572,6 +572,7 @@ export async function requestImageEdit({
   translation = '',
   targetLanguage = 'ko',
   quality = 'balanced',
+  styleMode = 'clean_plate',
   signal,
   fetcher = fetch,
 }) {
@@ -585,13 +586,22 @@ export async function requestImageEdit({
   const { mimeType, base64 } = parseDataUrl(dataUrl);
   const resolvedModel = (model || IMAGE_EDIT_DEFAULTS[provider] || '').trim().replace(/^models\//, '');
   const targetLabel = targetLanguage === 'ko' ? 'Korean' : targetLanguage === 'en' ? 'English' : targetLanguage;
-  const editPrompt = [
-    `This is a cropped region from a manga, comic, or poster illustration.`,
-    `1. Cleanly erase the original lettering (${original ? JSON.stringify(original.slice(0, 240)) : 'foreign text'}) and seamlessly reconstruct the underlying background artwork, hair, clothing, gradients, or speech bubble.`,
-    `2. Typeset ONLY the exact ${targetLabel} translation: ${JSON.stringify(String(translation).slice(0, 500))}.`,
-    `3. Match the original typography energy, contrast, outline style, and readability. Keep all new text comfortably inside the central area (at least 10% away from the outer crop edges) so it blends seamlessly when pasted back.`,
-    `4. Do NOT alter faces, characters, colors, or framing outside the text area. Do not add extra words or watermarks.`,
-  ].join('\n');
+  const editPrompt = styleMode === 'styled_text'
+    ? [
+      `This is a 1:1 square cropped region from a manga, comic, or poster illustration.`,
+      `1. Cleanly erase the original lettering (${original ? JSON.stringify(original.slice(0, 240)) : 'foreign text'}) and seamlessly reconstruct the underlying background artwork.`,
+      `2. Typeset ONLY the exact ${targetLabel} text verbatim, character-for-character with ZERO spelling mistakes or garbled syllables: ${JSON.stringify(String(translation).slice(0, 500))}.`,
+      `3. Faithfully preserve the original decorative typography style (font mood, glow, outline, gradient, shadow, angle). Keep all new lettering comfortably inside the original text zone so edges are never clipped.`,
+      `4. Keep the exact framing, scale, 1:1 aspect ratio, alignment, faces, eyes, hair, and non-text details pixel-consistent with the input image. Do NOT zoom, stretch, shift, or add extra words or watermarks.`,
+    ].join('\n')
+    : [
+      `This is a 1:1 square cropped region from a manga, comic, or poster illustration.`,
+      `Task: Cleanly erase ALL visible text, lettering, speech text, outlines, and glowing halos around the text (${original ? `specifically: ${JSON.stringify(original.slice(0, 240))}` : 'all lettering'}) inside the central area, and seamlessly reconstruct the underlying background artwork (skin, hair, clothing, smoke, shading, gradients, or speech bubble fill).`,
+      `STRICT RULES:`,
+      `1. Output ONLY a completely text-free, clean illustration. Do NOT draw, write, or generate ANY text, Korean/Japanese/English letters, numbers, symbols, speech bubbles, or watermarks anywhere in the image.`,
+      `2. Keep the exact framing, scale, 1:1 aspect ratio, alignment, colors, lighting, and every non-text detail (faces, eyes, hands, clothes, borders) pixel-consistent with the input image. Do NOT zoom, shift, crop, or recompose.`,
+      `3. If any outer border strip contains flat padding, keep its position unchanged so alignment stays exact.`,
+    ].join('\n');
 
   const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(120000)]) : AbortSignal.timeout(120000);
 

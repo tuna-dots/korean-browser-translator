@@ -157,7 +157,10 @@ test('dedicated imageProvider/imageModel overrides text provider and editImageRe
       return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(chunk)); c.close(); } }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
     }
     if (String(url).includes('generativelanguage.googleapis.com') && String(url).includes(':generateContent')) {
-      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgo=' } }] } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      const editBody = JSON.parse(options.body);
+      const promptText = editBody.contents?.[0]?.parts?.[0]?.text ?? '';
+      seen.push({ url: String(url), kind: 'gemini_edit', prompt: promptText });
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ thought: true, inlineData: { mimeType: 'image/png', data: 'RFJBRlQ=' } }, { inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgo=' } }] } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     if (String(url).includes('/images/edits')) {
       return new Response(JSON.stringify({ data: [{ b64_json: '/9j/4AAQ' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -191,6 +194,12 @@ test('dedicated imageProvider/imageModel overrides text provider and editImageRe
     assert.equal(gemEdit.provider, 'gemini_api');
     assert.equal(gemEdit.model, 'gemini-3.1-flash-image-preview');
     assert.match(gemEdit.dataUrl, /^data:image\/png;base64,/);
+    assert.match(seen.findLast(s => s.kind === 'gemini_edit').prompt, /Do NOT draw, write, or generate ANY text/i);
+
+    await service.dispatch({ action: 'settings', settings: { imageEditMode: 'hybrid_styled', enabled: true } });
+    const gemStyled = await service.dispatch({ action: 'editImageRegion', dataUrl: 'data:image/png;base64,iVBORw0KGgo=', original: 'ネル!!', translation: '네루!!', targetLanguage: 'ko', styleMode: 'styled_text' });
+    assert.equal(gemStyled.provider, 'gemini_api');
+    assert.match(seen.findLast(s => s.kind === 'gemini_edit').prompt, /decorative typography style/i);
 
     await service.dispatch({ action: 'settings', settings: { imageEditProvider: 'openai_api', imageEditModel: 'gpt-image-1', enabled: true } });
     const oaiEdit = await service.dispatch({ action: 'editImageRegion', dataUrl: 'data:image/png;base64,iVBORw0KGgo=', original: 'ネル!!', translation: '네루!!', targetLanguage: 'ko' });

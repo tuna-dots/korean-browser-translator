@@ -224,7 +224,7 @@ async function handle(message,sender,retry=false,task) {
     }
     if(message.type==='RESULT_IMAGE_EDIT') {
       const state=await sync();if(state.queue.paused)await native('resume');
-      return native('editImageRegion',{dataUrl:message.dataUrl,original:message.original??'',translation:message.translation??'',targetLanguage:message.targetLanguage});
+      return native('editImageRegion',{dataUrl:message.dataUrl,original:message.original??'',translation:message.translation??'',targetLanguage:message.targetLanguage,styleMode:message.styleMode});
     }
     if(message.type==='TRANSLATE_TEXT') {validateTexts(message.texts);const state=await sync();if(state.queue.paused)await native('resume');return native('translate',{texts:message.texts});}
     throw new AppError('forbidden','허용되지 않은 명령입니다.');
@@ -266,7 +266,7 @@ async function handle(message,sender,retry=false,task) {
     const validJob=ticket&&(ticket.job===message.job||(Array.isArray(ticket.jobs)&&ticket.jobs.includes(message.job)));
     if(!validJob||ticket.expires<Date.now()||ticket.documentId!==sender.documentId)throw new AppError('forbidden','이미지에서 번역을 다시 실행해 주세요.');
     const current=await sync();if(current.queue.paused)await native('resume');
-    return native('editImageRegion',{dataUrl:message.dataUrl,original:message.original??'',translation:message.translation??'',targetLanguage:message.targetLanguage});
+    return native('editImageRegion',{dataUrl:message.dataUrl,original:message.original??'',translation:message.translation??'',targetLanguage:message.targetLanguage,styleMode:message.styleMode});
   }
   if(message.type==='COMPOSER_TRANSLATE') {
     if(sender.frameId!==0||!builtInSite(new URL(sender.url).hostname))throw new AppError('forbidden','유튜브 또는 X 작성란에서 다시 실행해 주세요.');

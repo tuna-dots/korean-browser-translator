@@ -2,7 +2,7 @@ import {normalizeDomains} from './auto-sites.mjs';
 import {isStandaloneNickname,readableText} from './non-prose.mjs';
 import {TARGET_LANGUAGES} from './target-language.mjs';
 import {PROVIDER_IDS,CLI_PRESETS,normalizeEndpoint} from './providers.mjs';
-export const VERSION = '1.3.4';
+export const VERSION = '1.3.5';
 export const HOST = 'com.local.korean_translator';
 export const DEFAULTS = Object.freeze({
   enabled: true, youtube: true, x: true, autoExpandText: false, autoExpandReplies: false, autoDomains: [], targetLanguage: 'ko',
@@ -146,7 +146,7 @@ export function validateSettings(value) {
     out.imageModel = value.imageModel.trim();
   }
   if ('imageEditMode' in value) {
-    if (!['canvas', 'hybrid', 'all_ai'].includes(value.imageEditMode)) throw new AppError('invalid_settings', '이미지 식질 방식 설정이 올바르지 않습니다.');
+    if (!['canvas', 'hybrid', 'hybrid_styled', 'all_ai'].includes(value.imageEditMode)) throw new AppError('invalid_settings', '이미지 식질 방식 설정이 올바르지 않습니다.');
     out.imageEditMode = value.imageEditMode;
   }
   if ('imageEditProvider' in value) {

@@ -42,16 +42,17 @@ async function translateImage(retryToken){if(!dataUrl||$('translate').disabled)r
     result=mergeTileRegions(tileResults,img.naturalWidth||img.width,img.naturalHeight||img.height);
   }
   const editMode=settings.settings?.imageEditMode??'canvas';
-  if($('typeset').checked&&result.regions?.length&&(editMode==='hybrid'||editMode==='all_ai')){
+  const styleMode=editMode==='hybrid_styled'?'styled_text':'clean_plate';
+  if($('typeset').checked&&result.regions?.length&&(editMode==='hybrid'||editMode==='hybrid_styled'||editMode==='all_ai')){
     const crops=planAiCropRegions(document,img,result.regions,editMode);
     if(crops.length){
       let done=0;
       for(let i=0;i<crops.length;i+=2){
         await Promise.all(crops.slice(i,i+2).map(async crop=>{
-          startResultTicker(`AI 크롭 식질 편집 중… (${done+1}/${crops.length})`);
+          startResultTicker(`${styleMode==='styled_text'?'AI 특수폰트 식질':'AI 배경 복원'} 중… (${done+1}/${crops.length})`);
           try{
-            const edited=await rpc('RESULT_IMAGE_EDIT',{dataUrl:crop.dataUrl,original:crop.region.original,translation:crop.region.translation,targetLanguage:result.targetLanguage??'ko'});
-            if(edited?.dataUrl){crop.region.aiPatchImage=await imageFrom(edited.dataUrl);crop.region.aiCropBox=crop.cropBox;}
+            const edited=await rpc('RESULT_IMAGE_EDIT',{dataUrl:crop.dataUrl,original:crop.region.original,translation:crop.region.translation,targetLanguage:result.targetLanguage??'ko',styleMode});
+            if(edited?.dataUrl){crop.region.aiPatchImage=await imageFrom(edited.dataUrl);crop.region.aiCropBox=crop.cropBox;crop.region.aiPatchSubRect=crop.patchSubRect;crop.region.aiPatchMode=styleMode;}
           }catch{}
           finally{done++;}
         }));

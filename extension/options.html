@@ -19,7 +19,7 @@
       <div class="topbar-meta">
         <span id="active-provider-pill" class="tag">ChatGPT 로그인</span>
         <span id="running" class="tag" data-state="paused">확인 중</span>
-        <span id="app-version" class="tag">v1.3.4</span>
+        <span id="app-version" class="tag">v1.3.5</span>
       </div>
     </header>
 
@@ -429,10 +429,11 @@
                 <label for="imageEditMode">식질 렌더링 방식</label>
                 <select id="imageEditMode">
                   <option value="canvas">기본 캔버스 식질 (빠름 · 무료)</option>
-                  <option value="hybrid">하이브리드 AI 크롭 편집 (권장 · 복잡한 그림/표지만 AI 편집)</option>
-                  <option value="all_ai">전체 AI 크롭 편집 (모든 영역을 조각내어 AI 편집)</option>
+                  <option value="hybrid">하이브리드 · AI 배경 복원 + 선명한 한글 (권장 · 한글 깨짐 0%)</option>
+                  <option value="hybrid_styled">하이브리드 · AI 특수폰트 직접 식질 (표지·효과음용 · Pro / gpt-image-1 추천)</option>
+                  <option value="all_ai">전체 AI 배경 복원 + 선명한 한글 (모든 영역 AI 복원)</option>
                 </select>
-                <small>하이브리드 모드는 흰·하늘색 말풍선은 빠른 캔버스로 처리하고, 캐릭터·배경 위 복잡한 표지·효과음만 조각내어 AI 이미지 편집으로 자연스럽게 덮어씌웁니다.</small>
+                <small>말풍선은 빠른 캔버스로 처리하고, 그림 위 글자만 1:1 정사각형 비율 보정으로 AI 처리합니다. 한글 정확도는 ‘AI 배경 복원’, 표지 특수폰트 질감은 ‘AI 특수폰트 직접 식질’을 선택하세요.</small>
               </div>
               <div>
                 <label for="imageEditProvider">AI 크롭 편집 전용 API 공급자</label>

@@ -508,7 +508,7 @@ function resolveImageModelFor(settings, provider) {
       isImageOverride: true,
     };
   }
-  async editImageRegion({ dataUrl, original = '', translation = '', targetLanguage } = {}) {
+  async editImageRegion({ dataUrl, original = '', translation = '', targetLanguage, styleMode } = {}) {
     if (typeof dataUrl !== 'string' || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(dataUrl) || dataUrl.length > LIMITS.imageBytes * 4 / 3 + 100) {
       throw new AppError('invalid_image', '크롭 이미지 형식이 올바르지 않거나 너무 큽니다.');
     }
@@ -516,6 +516,9 @@ function resolveImageModelFor(settings, provider) {
       throw new AppError('invalid_input', '편집할 번역문이 올바르지 않습니다.');
     }
     const settings = await this.vault.settings();
+    const resolvedStyleMode = styleMode === 'styled_text' || styleMode === 'clean_plate'
+      ? styleMode
+      : (settings.imageEditMode === 'hybrid_styled' ? 'styled_text' : 'clean_plate');
     let provider = settings.imageEditProvider ?? 'auto';
     if (provider === 'auto') {
       const preferred = settings.imageProvider && settings.imageProvider !== 'same' ? settings.imageProvider : (settings.provider ?? 'chatgpt_oauth');
@@ -549,6 +552,7 @@ function resolveImageModelFor(settings, provider) {
           translation: translation.trim(),
           targetLanguage: targetLanguage || settings.targetLanguage || 'ko',
           quality: settings.imageQuality ?? 'balanced',
+          styleMode: resolvedStyleMode,
           signal,
           fetcher: this.fetcher,
         });
@@ -566,6 +570,7 @@ function resolveImageModelFor(settings, provider) {
               translation: translation.trim(),
               targetLanguage: targetLanguage || settings.targetLanguage || 'ko',
               quality: settings.imageQuality ?? 'balanced',
+              styleMode: resolvedStyleMode,
               signal,
               fetcher: this.fetcher,
             });

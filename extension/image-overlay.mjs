@@ -320,17 +320,21 @@ export class ImageOverlays {
       for(const region of result.regions)requireTarget(region.original,region.translation,result.targetLanguage??'ko');
       let aiEditedCount=0,aiFailedCount=0,aiLastError='';
       const editMode=settings.imageEditMode??'canvas';
-      if(editMode==='hybrid'||editMode==='all_ai'){
+      const styleMode=editMode==='hybrid_styled'?'styled_text':'clean_plate';
+      const aiActionLabel=styleMode==='styled_text'?'AI 특수폰트 식질':'AI 배경 복원';
+      if(editMode==='hybrid'||editMode==='hybrid_styled'||editMode==='all_ai'){
         const crops=planAiCropRegions(this.document,image,result.regions,editMode);
         if(crops.length){
           let completed=0;
           const runCrop=async crop=>{
-            this.reportProgress({stage:batchMode?`${message.batchLabel} · AI 크롭 편집 중`:`3단계 · AI 크롭 식질 중 (${completed+1}/${crops.length})`,detail:`복잡한 배경 영역을 조각내어 AI 이미지 편집으로 자연스럽게 복원하는 중…`,percent:batchMode?Math.min(96,spanEnd):Math.min(93,82+Math.round((completed/crops.length)*11)),state:'working'});
+            this.reportProgress({stage:batchMode?`${message.batchLabel} · ${aiActionLabel} 중`:`3단계 · ${aiActionLabel} 중 (${completed+1}/${crops.length})`,detail:styleMode==='styled_text'?'1:1 비율을 유지한 채 원본 특수폰트 스타일로 식질하는 중…':'복잡한 배경 영역의 원문 글자만 지우고 배경을 복원하는 중…',percent:batchMode?Math.min(96,spanEnd):Math.min(93,82+Math.round((completed/crops.length)*11)),state:'working'});
             try{
-              const edited=await rpc('IMAGE_EDIT_REGION',{job:message.job,dataUrl:crop.dataUrl,original:crop.region.original,translation:crop.region.translation,targetLanguage:result.targetLanguage??'ko'});
+              const edited=await rpc('IMAGE_EDIT_REGION',{job:message.job,dataUrl:crop.dataUrl,original:crop.region.original,translation:crop.region.translation,targetLanguage:result.targetLanguage??'ko',styleMode});
               if(edited?.dataUrl){
                 crop.region.aiPatchImage=await imageFrom(edited.dataUrl);
                 crop.region.aiCropBox=crop.cropBox;
+                crop.region.aiPatchSubRect=crop.patchSubRect;
+                crop.region.aiPatchMode=styleMode;
                 aiEditedCount++;
               }else{aiFailedCount++;}
             }catch(err){aiFailedCount++;if(err?.message)aiLastError=err.message;}
@@ -342,13 +346,13 @@ export class ImageOverlays {
           }
         }
       }
-      this.reportProgress({stage:batchMode?`${message.batchLabel} · 식질 렌더링 중`:'3단계 · 식질 렌더링 중',detail:`감지된 ${result.regions.length}개 글자 영역을 정리하고 ${targetName(result.targetLanguage)} 식질을 그리는 중입니다…`,percent:batchMode?Math.min(98,spanEnd):95,state:'working'});
+      this.reportProgress({stage:batchMode?`${message.batchLabel} · 식질 렌더링 중`:'3단계 · 식질 렌더링 중',detail:`감지된 ${result.regions.length}개 글자 영역에 선명한 ${targetName(result.targetLanguage)} 식질을 그리는 중입니다…`,percent:batchMode?Math.min(98,spanEnd):95,state:'working'});
       const output=typesetImage(this.document,image,result.regions).toDataURL('image/png');
       const minSize=Math.min(...result.regions.map(r=>r.renderedFontSize||16));
       const denseText=(result.translation?.length??0)>=240&&minSize<=15;
       this.attach(job.image,job.src,image,result,output,job.viewportOverlay===true,denseText);
       if(!batchMode){
-        const aiNote=aiEditedCount?` (AI 크롭 편집 ${aiEditedCount}개 적용${aiFailedCount?`, ${aiFailedCount}개 기본 대체`:''})`:(aiFailedCount?` (AI 크롭 편집 ${aiFailedCount}개 기본 대체${aiLastError?`: ${aiLastError}`:''})`:'');
+        const aiNote=aiEditedCount?` (${aiActionLabel} ${aiEditedCount}개 적용${aiFailedCount?`, ${aiFailedCount}개 기본 대체`:''})`:(aiFailedCount?` (${aiActionLabel} ${aiFailedCount}개 기본 대체${aiLastError?`: ${aiLastError}`:''})`:'');
         const hint=denseText?`글자가 많은 이미지입니다. 툴바의 '텍스트 보기'를 누르면 크고 선명한 글씨로 읽고 복사할 수 있습니다.`:`이미지 위에 ${targetName(result.targetLanguage)} 식질을 적용했습니다.${aiNote}`;
         this.reportProgress({stage:'이미지 식질 완료',detail:hint,percent:100,state:'done',done:true});
       }

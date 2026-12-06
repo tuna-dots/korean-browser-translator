@@ -215,7 +215,7 @@ if(!globalThis.__koreanTranslator) {
     if(message.type==='KBT_PING'){respond({ready:true});return;}
     if(message.type==='AUTO_SITE_NOTICE'){rpc('GET_PUBLIC_STATE').then(applyState).then(()=>notice(message.text,undefined,undefined,true)).catch(error=>notice(error.message));respond({received:true});return;}
     if(message.type==='IMAGE_RECT') {
-      respond(images.prepare(message.src));return;
+      respond(images.prepare(message.src,message.fallbackLargest===true));return;
     }
     if(message.type==='IMAGE_SCROLL_STEP') {
       respond(images.scrollForCapture(message.job,message.step??0));return;

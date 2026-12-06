@@ -54,10 +54,11 @@ export async function stitchCaptures(captures, fullWidth, fullHeight, document =
     const shot = i === 0 ? firstImg : await imageFrom(cap.screenshot);
     const sxRatio = shot.width / cap.viewport.width;
     const syRatio = shot.height / cap.viewport.height;
-    const visLeft = Math.max(0, cap.rect.left);
-    const visTop = Math.max(0, cap.rect.top);
-    const visRight = Math.min(cap.viewport.width, cap.rect.right);
-    const visBottom = Math.min(cap.viewport.height, cap.rect.bottom);
+    const clip = cap.clip ?? { left: 0, top: 0, right: cap.viewport.width, bottom: cap.viewport.height };
+    const visLeft = Math.max(clip.left, cap.rect.left);
+    const visTop = Math.max(clip.top, cap.rect.top);
+    const visRight = Math.min(clip.right, cap.rect.right);
+    const visBottom = Math.min(clip.bottom, cap.rect.bottom);
     const visW = visRight - visLeft;
     const visH = visBottom - visTop;
     if (visW <= 1 || visH <= 1) continue;

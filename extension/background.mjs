@@ -235,14 +235,17 @@ async function cropImage(tab,info) {
   const current=await chrome.tabs.get(tab.id);const [active]=await chrome.tabs.query({active:true,windowId:tab.windowId});
   if(!current.active||active?.id!==tab.id)throw new AppError('image_not_visible','이미지가 있는 탭을 활성화한 뒤 다시 시도해 주세요.');
   await ensureContent(tab.id);
-  const reply=await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_RECT',src:info.srcUrl},{frameId:info.frameId??0});
-  if(!reply?.job)throw new AppError('image_not_visible','현재 페이지의 이미지에서 다시 우클릭해 주세요.');
+  const fallbackLargest=info.menuItemId==='kbt-image-page';
+  const reply=await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_RECT',src:info.srcUrl??'',fallbackLargest},{frameId:info.frameId??0});
+  if(!reply?.job)throw new AppError('image_not_visible','현재 화면에서 번역할 이미지를 찾지 못했습니다. 이미지가 보이도록 스크롤한 뒤 다시 시도해 주세요.');
   if((info.frameId??0)!==0)throw new AppError('image_frame','프레임 속 이미지는 파일로 저장한 뒤 이미지 번역에서 선택해 주세요.');
-  const originalImage=reply.dataUrl?null:await fetchOriginalImage(info.srcUrl).catch(()=>null);
+  const fetchUrl=info.srcUrl||reply.srcUrl||'';
+  const originalImage=(reply.dataUrl||!fetchUrl||fetchUrl.startsWith('canvas:'))?null:await fetchOriginalImage(fetchUrl).catch(()=>null);
   if(!reply.dataUrl&&!originalImage&&!reply.rect&&!reply.scrollCapture)throw new AppError('image_not_visible','원본 이미지를 불러오지 못했습니다. 이미지를 저장해 번역해 주세요.');
   let shot=null;let captures=null;let fullWidth=0;let fullHeight=0;
   if(!reply.dataUrl&&!originalImage&&reply.scrollCapture){
     captures=[];
+    let lastCaptureAt=0;
     try{
       for(let step=0;step<10;step++){
         const [stillActive]=await chrome.tabs.query({active:true,windowId:tab.windowId});
@@ -250,9 +253,12 @@ async function cropImage(tab,info) {
         const pos=await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_SCROLL_STEP',job:reply.job,step},{frameId:0});
         if(!pos||pos.done)break;
         fullWidth=pos.fullWidth;fullHeight=pos.fullHeight;
-        await new Promise(r=>setTimeout(r,120));
+        // Respect Chrome's MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND (2/sec).
+        const waitMs=Math.max(140,lastCaptureAt?580-(Date.now()-lastCaptureAt):140);
+        await new Promise(r=>setTimeout(r,waitMs));
+        lastCaptureAt=Date.now();
         const frameShot=await chrome.tabs.captureVisibleTab(tab.windowId,{format:'png'});
-        captures.push({screenshot:frameShot,rect:pos.rect,viewport:pos.viewport});
+        captures.push({screenshot:frameShot,rect:pos.rect,clip:pos.clip,viewport:pos.viewport});
         if(!pos.hasMore)break;
       }
     }finally{
@@ -287,13 +293,13 @@ chrome.contextMenus.onClicked.addListener(async(info,tab)=>{
       else await chrome.tabs.sendMessage(tab.id,{type:'AUTO_SITE_NOTICE',text:`${domain} 자동 번역을 껐습니다.`},{frameId:0}).catch(()=>{});
       return;
     }
-    if(info.menuItemId==='kbt-image'){await cropImage(tab,info);return;}
+    if(info.menuItemId==='kbt-image'||info.menuItemId==='kbt-image-page'){await cropImage(tab,info);return;}
     if((info.frameId??0)!==0&&info.menuItemId==='kbt-selection') {validateTexts([info.selectionText]);const state=await sync();if(state.queue.paused)await native('resume');const result=await native('translate',{texts:[info.selectionText]});await showResult({original:info.selectionText,translation:result.translations[0],sourceLanguage:result.sourceLanguages?.[0],targetLanguage:result.targetLanguage,mode:'selection'});return;}
     await ensureContent(tab.id);const state=await sync();if(state.queue.paused)await native('resume');
     await chrome.tabs.sendMessage(tab.id,{type:'MANUAL_ACTION',action:info.menuItemId==='kbt-page'?'page':'selection',text:info.selectionText},{frameId:0});
   } catch(error){await showResult({error:publicError(error).message});}
 });
-function menus(){chrome.contextMenus.removeAll(()=>{chrome.contextMenus.create({id:'kbt-page',title:'이 페이지 전체 번역',contexts:['page']});chrome.contextMenus.create({id:'kbt-selection',title:'선택한 텍스트 번역',contexts:['selection']});chrome.contextMenus.create({id:'kbt-image',title:'이미지 번역·식질',contexts:['image']});for(const [id,title]of [['kbt-auto-on','이 사이트 자동 번역 켜기'],['kbt-auto-off','이 사이트 자동 번역 끄기']])chrome.contextMenus.create({id,title,contexts:['all'],documentUrlPatterns:['http://*/*','https://*/*']});});}
+function menus(){chrome.contextMenus.removeAll(()=>{chrome.contextMenus.create({id:'kbt-page',title:'이 페이지 전체 번역',contexts:['page']});chrome.contextMenus.create({id:'kbt-selection',title:'선택한 텍스트 번역',contexts:['selection']});chrome.contextMenus.create({id:'kbt-image',title:'이미지 번역·식질',contexts:['image']});chrome.contextMenus.create({id:'kbt-image-page',title:'화면 이미지 번역·식질',contexts:['page','link']});for(const [id,title]of [['kbt-auto-on','이 사이트 자동 번역 켜기'],['kbt-auto-off','이 사이트 자동 번역 끄기']])chrome.contextMenus.create({id,title,contexts:['all'],documentUrlPatterns:['http://*/*','https://*/*']});});}
 async function startup(){await chrome.storage.local.set({settings:{...DEFAULTS,...(await chrome.storage.local.get('settings')).settings}});await sync().then(async state=>{if(state.connected&&state.planEnabled)await native('models',{refresh:true});}).catch(()=>{});}
 chrome.runtime.onInstalled.addListener(()=>{menus();startup();});chrome.runtime.onStartup.addListener(startup);
 function permissionsChanged(){permissionEpoch++;autoScriptKey=undefined;sync().catch(()=>{});}

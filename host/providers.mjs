@@ -398,8 +398,9 @@ export async function requestProvider({
       contents: [{ role: 'user', parts }],
       generationConfig: { responseMimeType: 'application/json' },
     };
+    const cleanModel = String(model ?? '').trim().replace(/^models\//, '');
     onActivity('sent');
-    const url = `${GEMINI_BASE}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+    const url = `${GEMINI_BASE}/models/${encodeURIComponent(cleanModel)}:streamGenerateContent?alt=sse`;
     const response = await checkedFetch(url, {
       method: 'POST',
       headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
@@ -512,7 +513,7 @@ export async function requestImageEdit({
     throw new AppError('not_connected', `이미지 편집을 사용하려면 설정에서 ${label} 키를 입력해 주세요.`);
   }
   const { mimeType, base64 } = parseDataUrl(dataUrl);
-  const resolvedModel = (model || IMAGE_EDIT_DEFAULTS[provider] || '').trim();
+  const resolvedModel = (model || IMAGE_EDIT_DEFAULTS[provider] || '').trim().replace(/^models\//, '');
   const targetLabel = targetLanguage === 'ko' ? 'Korean' : targetLanguage === 'en' ? 'English' : targetLanguage;
   const editPrompt = [
     `This is a cropped region from a manga, comic, or poster illustration.`,

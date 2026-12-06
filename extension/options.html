@@ -19,7 +19,7 @@
       <div class="topbar-meta">
         <span id="active-provider-pill" class="tag">ChatGPT 로그인</span>
         <span id="running" class="tag" data-state="paused">확인 중</span>
-        <span id="app-version" class="tag">v1.3.0</span>
+        <span id="app-version" class="tag">v1.3.1</span>
       </div>
     </header>
 
@@ -444,6 +444,29 @@
                 <label for="imageEditModel">이미지 편집 전용 모델 ID</label>
                 <input id="imageEditModel" type="text" placeholder="예: gemini-2.5-flash-image 또는 gpt-image-1">
                 <small>비워두면 공급자 기본 편집 모델(Gemini: gemini-2.5-flash-image, OpenAI: gpt-image-1)을 사용합니다.</small>
+              </div>
+            </div>
+
+            <div class="subpanel field">
+              <div class="subpanel-head">
+                <strong>이미지 전용 API 키 빠른 저장</strong>
+                <small>기본 텍스트 번역 공급자(예: ChatGPT 로그인)를 바꾸지 않고 Gemini · OpenAI 키만 추가 저장합니다.</small>
+              </div>
+              <div class="pair">
+                <div>
+                  <label for="imageKeyTarget">키 저장 대상</label>
+                  <select id="imageKeyTarget">
+                    <option value="gemini_api">Google Gemini API 키</option>
+                    <option value="openai_api">OpenAI API 키</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="imageKeyInput">API 키</label>
+                  <input id="imageKeyInput" type="password" autocomplete="off" placeholder="AIza... 또는 sk-...">
+                </div>
+              </div>
+              <div class="actions">
+                <button id="save-image-key" class="primary" type="button">이미지용 API 키 저장</button>
               </div>
             </div>
           </section>

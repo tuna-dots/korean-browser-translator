@@ -10,6 +10,7 @@ let status;
 let dirty = false;
 let refreshing = false;
 let currentModels = [];
+let lastShownHalt = '';
 
 const manifestVersion = chrome.runtime?.getManifest?.()?.version;
 if (manifestVersion && $('app-version')) $('app-version').textContent = `v${manifestVersion}`;
@@ -242,10 +243,16 @@ function renderState(state, fill = false) {
   $('running').textContent = paused ? '일시 정지' : '번역 중';
   $('running').dataset.state = paused ? 'paused' : 'running';
   for (const key of ['requests', 'cacheHits', 'queued']) $(key).textContent = state.queue[key] ?? 0;
-  if (state.queue.haltReason) feedback(state.queue.haltReason.message, true);
+  const nextHalt = state.queue.haltReason?.message ?? '';
+  if (nextHalt && nextHalt !== lastShownHalt) {
+    lastShownHalt = nextHalt;
+    feedback(nextHalt, true);
+  } else if (!nextHalt) {
+    lastShownHalt = '';
+  }
 }
 
-async function loadModels(refresh = false) {
+async function loadModels(refresh = false, preferSaved = false) {
   const provider = $('provider').value || status?.settings?.provider || 'chatgpt_oauth';
   const info = providerInfo(provider);
   if (provider === 'chatgpt_oauth' && (!status?.oauthConnected || !status?.oauthPlanEnabled)) {
@@ -259,7 +266,15 @@ async function loadModels(refresh = false) {
   }
   const { models } = await host('models', { refresh });
   currentModels = models;
-  const selected = dirty ? ($('customModel')?.value.trim() || $('model').value) : (status?.settings?.model ?? '');
+  let selected = (!preferSaved && dirty) ? ($('customModel')?.value.trim() || $('model').value) : (status?.settings?.providerModels?.[provider] || status?.settings?.model || info.defaultModel || '');
+  // Guard against leaking another provider's model ID (e.g. gpt-* sent to Gemini API or gemini-* sent to OpenAI).
+  const wrongPrefix = (provider === 'gemini_api' && /^(?:gpt-|o[1-9]|claude-|grok-)/i.test(selected))
+    || ((provider === 'openai_api' || provider === 'chatgpt_oauth') && /^(?:gemini-|claude-|grok-)/i.test(selected))
+    || (provider === 'claude_api' && /^(?:gpt-|o[1-9]|gemini-|grok-)/i.test(selected))
+    || (provider === 'grok_api' && /^(?:gpt-|o[1-9]|gemini-|claude-)/i.test(selected));
+  if (wrongPrefix) {
+    selected = info.defaultModel && models.some(m => m.slug === info.defaultModel) ? info.defaultModel : (models[0]?.slug ?? '');
+  }
   $('model').replaceChildren(new Option(provider === 'cli' ? 'CLI 기본 모델 사용' : '모델을 직접 선택해 주세요', ''));
   for (const model of models) {
     if (provider === 'cli' && !model.slug) continue;
@@ -277,7 +292,7 @@ async function loadModels(refresh = false) {
     }
   }
   $('model').value = selected;
-  if ($('customModel') && existsInList) $('customModel').value = '';
+  if ($('customModel') && (existsInList || preferSaved || wrongPrefix)) $('customModel').value = '';
   $('model-note').textContent = `${info.name} · 사용 가능 모델 ${models.length}개`;
   fillReasoning(selected);
   const choice = models.find(m => m.slug === selected);
@@ -326,13 +341,13 @@ for (const card of document.querySelectorAll('.provider-card')) {
     updateProviderUI(next);
     if (next !== prev) {
       const remembered = status?.settings?.providerModels?.[next] ?? PROVIDER_MAP[next].defaultModel ?? '';
-      setDirty(true);
       try {
         const saved = await host('settings', { settings: { provider: next, model: remembered, enabled: false } });
         status = saved;
         if ($('customModel')) $('customModel').value = '';
-        await loadModels(true).catch(() => {});
+        await loadModels(true, true).catch(() => {});
         if (next === 'cli') await detectClis();
+        setDirty(true);
         feedback(`${PROVIDER_MAP[next].name} 공급자로 전환했습니다. 모델 확인 후 ‘설정 저장·번역 시작’을 눌러 주세요.`);
       } catch (e) {
         feedback(e.message, true);
@@ -357,9 +372,21 @@ $('save-api-key').onclick = () => action($('save-api-key'), async () => {
   const state = await host('setProviderKey', { provider, apiKey });
   $('apiKeyInput').value = '';
   renderState(state);
-  await loadModels(true);
+  await loadModels(true, true);
   feedback(`${providerInfo(provider).name} 키를 안전하게 암호화해 저장했습니다. ‘번역 · 모델’ 탭에서 모델을 선택하세요.`);
 });
+
+$('save-image-key')?.addEventListener('click', () => action($('save-image-key'), async () => {
+  const target = $('imageKeyTarget')?.value;
+  const apiKey = $('imageKeyInput')?.value.trim();
+  if (!['gemini_api', 'openai_api'].includes(target)) throw new Error('저장할 이미지 API 공급자를 선택해 주세요.');
+  if (!apiKey) throw new Error('저장할 API 키를 입력해 주세요.');
+  const state = await host('setProviderKey', { provider: target, apiKey });
+  $('imageKeyInput').value = '';
+  renderState(state);
+  updateImageEditUI();
+  feedback(`${providerInfo(target).name} 키를 저장했습니다. 기본 텍스트 번역 공급자는 변경되지 않았습니다.`);
+}));
 
 $('clear-api-key').onclick = () => action($('clear-api-key'), async () => {
   const provider = $('provider').value;

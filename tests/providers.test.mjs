@@ -5,6 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { Vault } from '../host/vault.mjs';
 import { Service } from '../host/service.mjs';
+import { resolveVenvPython } from '../host/local-inpaint-client.mjs';
 
 function memCrypto() {
   return {
@@ -22,6 +23,21 @@ function sseResponse(lines, headers = {}) {
     },
   }), { status: 200, headers: { 'content-type': 'text/event-stream', ...headers } });
 }
+
+test('resolveVenvPython prefers pythonw.exe over python.exe', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'kbt-python-'));
+  const scriptsDir = path.join(dir, 'KoreanBrowserTranslator', 'local-inpaint', 'venv', 'Scripts');
+  try {
+    await fs.mkdir(scriptsDir, { recursive: true });
+    await Promise.all([
+      fs.writeFile(path.join(scriptsDir, 'python.exe'), ''),
+      fs.writeFile(path.join(scriptsDir, 'pythonw.exe'), ''),
+    ]);
+    assert.equal(resolveVenvPython(dir), path.join(scriptsDir, 'pythonw.exe'));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
 
 test('vault stores API keys encrypted and never leaks plaintext keys in snapshot', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'kbt-vault-'));

@@ -15,9 +15,9 @@ export function normalizeLocalInpaintUrl(raw = 'http://127.0.0.1:18180') {
   return value;
 }
 
-function resolveVenvPython() {
-  const localAppData = process.env.LOCALAPPDATA || '';
+export function resolveVenvPython(localAppData = process.env.LOCALAPPDATA || '') {
   const candidates = [
+    localAppData ? path.join(localAppData, 'KoreanBrowserTranslator', 'local-inpaint', 'venv', 'Scripts', 'pythonw.exe') : '',
     localAppData ? path.join(localAppData, 'KoreanBrowserTranslator', 'local-inpaint', 'venv', 'Scripts', 'python.exe') : '',
   ].filter(Boolean);
   for (const candidate of candidates) {
@@ -51,13 +51,20 @@ export async function ensureLocalInpaintServer(endpoint = 'http://127.0.0.1:1818
       throw new AppError('local_inpaint_unavailable', '로컬 GPU 배경 복원 엔진(LaMa)이 설치되어 있지 않습니다.');
     }
     const port = new URL(base).port || '18180';
-    const child = spawn(pythonExe, [scriptPath], {
-      detached: true,
-      windowsHide: true,
-      stdio: 'ignore',
-      env: { ...process.env, KBT_INPAINT_PORT: String(port) },
-    });
-    child.unref();
+    const env = { ...process.env, KBT_INPAINT_PORT: String(port) };
+    if (process.platform !== 'win32' || /pythonw\.exe$/i.test(pythonExe)) {
+      const child = spawn(pythonExe, [scriptPath], { detached: true, windowsHide: true, stdio: 'ignore', env });
+      child.unref();
+    } else {
+      spawn('powershell.exe', [
+        '-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden',
+        '-Command', 'Start-Process -FilePath $env:KBT_PYTHON_EXE -ArgumentList @($env:KBT_INPAINT_SCRIPT) -WindowStyle Hidden',
+      ], {
+        windowsHide: true,
+        stdio: 'ignore',
+        env: { ...env, KBT_PYTHON_EXE: pythonExe, KBT_INPAINT_SCRIPT: scriptPath },
+      });
+    }
 
     const deadline = Date.now() + 25000;
     while (Date.now() < deadline) {

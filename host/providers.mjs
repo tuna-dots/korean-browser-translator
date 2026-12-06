@@ -451,11 +451,18 @@ export async function requestProvider({
         const localAppData = process.env.LOCALAPPDATA || '';
         const ollamaExe = localAppData ? path.join(localAppData, 'Programs', 'Ollama', 'ollama.exe') : '';
         if (ollamaExe) {
-          const exists = await fs.access(ollamaExe).then(() => true).catch(() => false);
-          if (exists) {
+          const cliExists = await fs.access(ollamaExe).then(() => true).catch(() => false);
+          if (cliExists) {
             try {
-              const child = spawn(ollamaExe, ['serve'], { detached: true, windowsHide: true, stdio: 'ignore' });
-              child.unref();
+              const launcher = spawn('powershell.exe', [
+                '-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden',
+                '-Command', "Start-Process -FilePath $env:KBT_OLLAMA_EXE -ArgumentList @('serve') -WindowStyle Hidden",
+              ], {
+                windowsHide: true,
+                stdio: 'ignore',
+                env: { ...process.env, KBT_OLLAMA_EXE: ollamaExe },
+              });
+              launcher.unref();
               for (let i = 0; i < 12; i++) {
                 await new Promise(r => setTimeout(r, 400));
                 if (await fetcher(`${origin}/api/tags`, { signal: AbortSignal.timeout(1000) }).then(r => r.ok).catch(() => false)) break;

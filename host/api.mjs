@@ -11,7 +11,7 @@ import {restoreMissingEmoji} from '../shared/non-prose.mjs';
 import {validateReasoning} from '../shared/reasoning.mjs';
 import {TRANSLATION_FORMAT,IMAGE_TEXT_FORMAT,IMAGE_TYPESET_FORMAT,formatUnsupported} from './translation-format.mjs';
 import {listProviderModels,requestProvider,requestImageEdit,IMAGE_EDIT_DEFAULTS} from './providers.mjs';
-import {KEY_PROVIDERS,providerInfo} from '../shared/providers.mjs';
+import {KEY_PROVIDERS,providerInfo,isCompatibleProviderModel} from '../shared/providers.mjs';
 
 const longLetterRun = /(\p{Letter})\1{11,}/gu;
 const runawayLetters = /(\p{Letter})\1{63}/u;
@@ -187,11 +187,22 @@ export class TranslationAPI {
     };
     const emoji = 'Read emoji together with surrounding words: they may replace a word or convey emotion, slang or irony. Infer their role from context, not a fixed dictionary; preserve ambiguity when unclear. Keep every source emoji exactly, including modifiers and joined sequences, in the same order and corresponding place in its clause; adapt nearby grammar naturally. Keep reactions beside the thought they react to, preserve opening emoji at the start of their line, and place inline emoji beside the corresponding translated phrase. Copy the exact whitespace between consecutive emoji, including directly adjacent emoji. Do not spell out, explain, duplicate, remove, replace or add emoji. Example for Korean: "Wow, this is so 🔥!" -> "와, 이거 완전 🔥인데!". Emoji-only content stays unchanged.';
     const fullInstructions = `${instructions}\nTranslation style: ${styles[context.style] ?? styles.default}\n${emoji}`;
+function resolveImageModelFor(settings, provider) {
+  const info = providerInfo(provider);
+  const explicit = (settings.imageModel ?? '').trim();
+  if (explicit && isCompatibleProviderModel(provider, explicit)) return explicit;
+  const saved = (settings.providerModels?.[provider] ?? '').trim();
+  if (saved && isCompatibleProviderModel(provider, saved)) return saved;
+  if (info.defaultModel) return info.defaultModel;
+  const fallback = (settings.model ?? '').trim();
+  return isCompatibleProviderModel(provider, fallback) ? fallback : '';
+}
+
     const activeProvider = context.isImageOverride
       ? (currentSettings.imageProvider && currentSettings.imageProvider !== 'same' ? currentSettings.imageProvider : (currentSettings.provider ?? 'chatgpt_oauth'))
       : (currentSettings.provider ?? 'chatgpt_oauth');
     const activeModel = context.isImageOverride
-      ? ((currentSettings.imageModel ?? '').trim() || currentSettings.providerModels?.[activeProvider] || providerInfo(activeProvider).defaultModel || currentSettings.model)
+      ? resolveImageModelFor(currentSettings, activeProvider)
       : currentSettings.model;
     if (provider !== 'chatgpt_oauth') {
       if (signal.aborted || activeProvider !== provider || activeModel !== context.model || currentSettings.style !== context.style || (currentSettings.targetLanguage ?? 'ko') !== (context.targetLanguage ?? 'ko')) {
@@ -446,7 +457,11 @@ export class TranslationAPI {
     const info = providerInfo(provider);
     const apiKey = KEY_PROVIDERS.includes(provider) ? await this.vault.getProviderKey(provider) : '';
     if (info.auth === 'api_key' && !apiKey) throw new AppError('not_connected', `이미지 인식 공급자(${info.name})의 API 키를 ‘연결 · 공급자’ 탭에서 먼저 저장해 주세요.`);
-    const chosen = overrideModel || settings.providerModels?.[provider] || info.defaultModel || settings.model;
+    const chosen = (overrideModel && isCompatibleProviderModel(provider, overrideModel))
+      ? overrideModel
+      : (settings.providerModels?.[provider] && isCompatibleProviderModel(provider, settings.providerModels[provider]))
+      ? settings.providerModels[provider]
+      : (info.defaultModel || (isCompatibleProviderModel(provider, settings.model) ? settings.model : ''));
     if (provider !== 'cli' && !chosen) throw new AppError('model_missing', `이미지 인식 공급자(${info.name})의 모델을 선택하거나 입력해 주세요.`);
     const reasoningEffort = info.supportsReasoning ? validateReasoning(chosen, settings.reasoningEffort ?? 'default') : 'default';
     return {
@@ -488,7 +503,8 @@ export class TranslationAPI {
       const name = providerInfo(provider).name;
       throw new AppError('not_connected', `이미지 편집 전용 공급자(${name})의 API 키를 ‘연결 · 공급자’ 탭에서 저장해 주세요.`);
     }
-    const model = (settings.imageEditModel ?? '').trim() || IMAGE_EDIT_DEFAULTS[provider];
+    const rawEditModel = (settings.imageEditModel ?? '').trim();
+    const model = (rawEditModel && isCompatibleProviderModel(provider, rawEditModel)) ? rawEditModel : IMAGE_EDIT_DEFAULTS[provider];
     return this.scheduler.enqueue(signal => requestImageEdit({
       provider,
       model,
@@ -575,6 +591,13 @@ export class TranslationAPI {
         }
       }
       blocks.forEach(block=>requireTarget(block.original,block.translation,context.targetLanguage));result.translation=blocks.map(block=>block.translation).join('\n');return result;
-    } catch(error) { if(shouldHalt(error)) this.scheduler.pause({code:error.code,message:error.message}); if(error.details?.param?.includes('image')||error.code==='vision_unsupported') this.vision.set(key,'unsupported'); throw error; }
+    } catch(error) {
+      if (error instanceof AppError && (error.code === 'model_not_found' || error.details?.status === 404)) {
+        error = new AppError(error.code, `선택한 모델(${providerInfo(provider).shortName} · ${context.model})을 사용할 수 없습니다. 이미지 설정의 모델 ID를 확인해 주세요.`, error.details);
+      }
+      if (shouldHalt(error) && !context.isImageOverride) this.scheduler.pause({code:error.code,message:error.message});
+      if (error.details?.param?.includes('image') || error.code === 'vision_unsupported') this.vision.set(key,'unsupported');
+      throw error;
+    }
   }
 }

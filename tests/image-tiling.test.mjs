@@ -185,6 +185,14 @@ test('dedicated imageProvider/imageModel overrides text provider and editImageRe
     assert.equal(oaiEdit.model, 'gpt-image-1');
     assert.match(oaiEdit.dataUrl, /^data:image\/jpeg;base64,/);
     assert.ok(seen.some(s => s.url.includes('/images/edits') && s.isForm === true));
+
+    // Poisoned cross-provider model in vault.providerModels.gemini_api (e.g. gpt-5.4) must be ignored in favor of gemini-2.5-flash.
+    const rawState = await service.vault.load();
+    rawState.settings.providerModels.gemini_api = 'gpt-5.4';
+    rawState.settings.imageModel = '';
+    const cleanImgRes = await service.dispatch({ action: 'image', dataUrl: 'data:image/png;base64,iVBORw0KGgo=', typeset: true });
+    assert.equal(cleanImgRes.provider, 'gemini_api');
+    assert.equal(cleanImgRes.model, 'gemini-2.5-flash');
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

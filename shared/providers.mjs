@@ -126,6 +126,15 @@ export const CLI_PRESETS = Object.freeze({
 export function providerInfo(id = 'chatgpt_oauth') {
   return PROVIDER_MAP[id] ?? PROVIDER_MAP.chatgpt_oauth;
 }
+export function isCompatibleProviderModel(provider, slug) {
+  const value = String(slug ?? '').trim();
+  if (!value) return false;
+  if (provider === 'gemini_api') return !/^(?:gpt-|o[1-9]|chatgpt-|claude-|grok-)/i.test(value);
+  if (provider === 'openai_api' || provider === 'chatgpt_oauth') return !/^(?:gemini-|claude-|grok-)/i.test(value);
+  if (provider === 'claude_api') return !/^(?:gpt-|o[1-9]|chatgpt-|gemini-|grok-)/i.test(value);
+  if (provider === 'grok_api') return !/^(?:gpt-|o[1-9]|chatgpt-|gemini-|claude-)/i.test(value);
+  return true;
+}
 export function providerMetadata(id){return PROVIDER_MAP[id]??null;}
 export function isProviderId(id){return typeof id==='string'&&Object.hasOwn(PROVIDER_MAP,id);}
 

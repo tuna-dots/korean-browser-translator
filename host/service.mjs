@@ -7,7 +7,7 @@ import { localOCR } from './ocr.mjs';
 import { AppError, VERSION, validateSettings, LIMITS } from '../shared/policy.mjs';
 import {validateRegions} from '../shared/regions.mjs';
 import {validateReasoning} from '../shared/reasoning.mjs';
-import {providerInfo} from '../shared/providers.mjs';
+import {providerInfo,isCompatibleProviderModel} from '../shared/providers.mjs';
 import {detectInstalledClis} from './providers.mjs';
 export class Service {
   constructor(folder, notify = () => {}, deps = {}) {
@@ -65,6 +65,9 @@ export class Service {
         if(providerChanged||(update.model!==undefined && update.model!==state.settings.model) || (update.style!==undefined && update.style!==state.settings.style) || (update.reasoningEffort!==undefined && update.reasoningEffort!==(state.settings.reasoningEffort??'default')) || (update.targetLanguage!==undefined && update.targetLanguage!==(state.settings.targetLanguage??'ko'))) {this.scheduler.pause();this.api.clear();}
         const nextModels={...(state.settings.providerModels??{}),...(update.providerModels??{})};
         if(update.model!==undefined)nextModels[nextProvider]=update.model;
+        for(const [pKey,pModel]of Object.entries(nextModels)){
+          if(pModel&&!isCompatibleProviderModel(pKey,pModel))delete nextModels[pKey];
+        }
         Object.assign(state.settings,update,{providerModels:nextModels}); await this.vault.save(); this.scheduler.configure(await this.vault.settings());
         if(update.enabled===false) this.scheduler.pause();
         else if(update.enabled===true) { await this.api.context(); this.scheduler.resume(); }

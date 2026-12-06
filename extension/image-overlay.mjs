@@ -1,6 +1,6 @@
 import {rpc} from './rpc.mjs';
 import {imageFrom,prepareImage,stitchCaptures,sliceImageTiles,mergeTileRegions,downloadImage} from './image-utils.mjs';
-import {typesetImage} from './typesetter.mjs';
+import {typesetImage,planAiCropRegions} from './typesetter.mjs';
 import {TypesetEditor,EDITOR_CSS} from './typeset-editor.mjs';
 import {languageBadge} from './language-badge.mjs';
 import {requireTarget,targetName} from '../shared/target-language.mjs';
@@ -318,13 +318,38 @@ export class ImageOverlays {
       if(job.epoch!==this.epoch||!job.image.isConnected||(isImg&&latestSrc&&job.src&&latestSrc!==job.src))return;
       if(!result.regions?.length){if(!batchMode)this.reportProgress({stage:'인식된 글자 없음',detail:'이미지에서 식질할 글자를 찾지 못했습니다.',percent:100,state:'done',done:true});return {ok:true,empty:true};}
       for(const region of result.regions)requireTarget(region.original,region.translation,result.targetLanguage??'ko');
-      this.reportProgress({stage:batchMode?`${message.batchLabel} · 식질 렌더링 중`:'3단계 · 식질 렌더링 중',detail:`감지된 ${result.regions.length}개 글자 영역을 정리하고 ${targetName(result.targetLanguage)} 식질을 그리는 중입니다…`,percent:batchMode?Math.min(98,spanEnd):92,state:'working'});
+      let aiEditedCount=0,aiFailedCount=0;
+      const editMode=settings.imageEditMode??'canvas';
+      if(editMode==='hybrid'||editMode==='all_ai'){
+        const crops=planAiCropRegions(this.document,image,result.regions,editMode);
+        if(crops.length){
+          let completed=0;
+          const runCrop=async crop=>{
+            this.reportProgress({stage:batchMode?`${message.batchLabel} · AI 크롭 편집 중`:`3단계 · AI 크롭 식질 중 (${completed+1}/${crops.length})`,detail:`복잡한 배경 영역을 조각내어 AI 이미지 편집으로 자연스럽게 복원하는 중…`,percent:batchMode?Math.min(96,spanEnd):Math.min(93,82+Math.round((completed/crops.length)*11)),state:'working'});
+            try{
+              const edited=await rpc('IMAGE_EDIT_REGION',{job:message.job,dataUrl:crop.dataUrl,original:crop.region.original,translation:crop.region.translation,targetLanguage:result.targetLanguage??'ko'});
+              if(edited?.dataUrl){
+                crop.region.aiPatchImage=await imageFrom(edited.dataUrl);
+                crop.region.aiCropBox=crop.cropBox;
+                aiEditedCount++;
+              }else{aiFailedCount++;}
+            }catch{aiFailedCount++;}
+            finally{completed++;}
+          };
+          for(let i=0;i<crops.length;i+=2){
+            if(job.epoch!==this.epoch||!job.image.isConnected)return;
+            await Promise.all(crops.slice(i,i+2).map(runCrop));
+          }
+        }
+      }
+      this.reportProgress({stage:batchMode?`${message.batchLabel} · 식질 렌더링 중`:'3단계 · 식질 렌더링 중',detail:`감지된 ${result.regions.length}개 글자 영역을 정리하고 ${targetName(result.targetLanguage)} 식질을 그리는 중입니다…`,percent:batchMode?Math.min(98,spanEnd):95,state:'working'});
       const output=typesetImage(this.document,image,result.regions).toDataURL('image/png');
       const minSize=Math.min(...result.regions.map(r=>r.renderedFontSize||16));
       const denseText=(result.translation?.length??0)>=240&&minSize<=15;
       this.attach(job.image,job.src,image,result,output,job.viewportOverlay===true,denseText);
       if(!batchMode){
-        const hint=denseText?`글자가 많은 이미지입니다. 툴바의 '텍스트 보기'를 누르면 크고 선명한 글씨로 읽고 복사할 수 있습니다.`:`이미지 위에 ${targetName(result.targetLanguage)} 식질을 적용했습니다. 툴바에서 텍스트 보기·보정·저장·원본 보기를 사용할 수 있습니다.`;
+        const aiNote=aiEditedCount?` (AI 크롭 편집 ${aiEditedCount}개 적용${aiFailedCount?`, ${aiFailedCount}개 기본 식질 대체`:''})`:(aiFailedCount?' (AI 편집 불가/거절 영역은 기본 식질로 대체)':'');
+        const hint=denseText?`글자가 많은 이미지입니다. 툴바의 '텍스트 보기'를 누르면 크고 선명한 글씨로 읽고 복사할 수 있습니다.`:`이미지 위에 ${targetName(result.targetLanguage)} 식질을 적용했습니다.${aiNote} 툴바의 '숨기기'로 버튼을 접을 수 있습니다.`;
         this.reportProgress({stage:'이미지 식질 완료',detail:hint,percent:100,state:'done',done:true});
       }
       return {ok:true,translated:true};
@@ -333,7 +358,7 @@ export class ImageOverlays {
   attach(target,src,image,result,dataUrl,viewportOverlay=false,denseText=false){
     this.remove(target);if(this.live.size>=20)this.remove(this.live.keys().next().value);
     const host=this.document.createElement('div');host.dataset.kbtOutput='image';host.style.cssText='position:fixed;z-index:2147483646;pointer-events:none;';const shadow=host.attachShadow({mode:'closed'});
-    const style=this.document.createElement('style');style.textContent=`:host{all:initial;color-scheme:light dark}img{display:block;width:100%;height:100%;object-fit:fill;pointer-events:none}img[hidden],.reader[hidden]{display:none}.reader{position:absolute;inset:0;box-sizing:border-box;padding:58px 20px 20px;overflow:auto;pointer-events:auto;background:rgba(13,19,33,.94);backdrop-filter:blur(12px);color:#f1f5f9;font:500 15.5px/1.72 "Pretendard Variable",Pretendard,"Noto Sans KR","Malgun Gothic",sans-serif;white-space:pre-wrap;word-break:keep-all;user-select:text;border:1px solid rgba(56,189,248,.35);border-radius:10px;box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}.reader-bar{position:sticky;top:-42px;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(148,163,184,.2);font-size:12.5px;color:#94a3b8}.reader-copy{min-height:30px;padding:4px 10px;font-size:12px;background:rgba(37,99,235,.88);border-color:transparent;color:#fff}.reader-copy:hover{background:#2563eb}.toolbar{position:absolute;right:8px;top:8px;z-index:2;display:flex;gap:5px;align-items:center;flex-wrap:wrap;padding:5px 7px;background:rgba(15,23,42,.88);backdrop-filter:blur(12px);color:#f1f5f9;border:1px solid rgba(148,163,184,.24);border-radius:12px;font:600 12px "Pretendard Variable",Pretendard,system-ui;pointer-events:auto;box-shadow:0 8px 24px rgba(0,0,0,.35)}button{font:600 12px "Pretendard Variable",Pretendard,system-ui;min-height:34px;background:rgba(30,41,59,.85);color:#f1f5f9;border:1px solid rgba(148,163,184,.25);border-radius:8px;padding:6px 10px;cursor:pointer;transition:background-color .15s ease,border-color .15s ease}button.accent{background:linear-gradient(135deg,#2563eb,#0891b2);border-color:transparent;color:#fff}button:hover{background:rgba(51,65,85,.95);border-color:#38bdf8}button.accent:hover{filter:brightness(1.08)}button:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}dialog{box-sizing:border-box;background:#ffffff;color:#0f172a;border:1px solid rgba(15,23,42,.14);border-radius:18px;padding:22px;max-width:960px;width:calc(100vw - 32px);max-height:92vh;overflow:auto;pointer-events:auto;box-shadow:0 24px 64px rgba(15,23,42,.35)}@media(prefers-color-scheme:dark){dialog{background:#131a29;color:#f1f5f9;border-color:rgba(148,163,184,.22);box-shadow:0 24px 64px rgba(0,0,0,.7)}}dialog::backdrop{background:rgba(2,6,23,.65);backdrop-filter:blur(4px)}dialog h2{font:750 18px "Pretendard Variable",Pretendard,system-ui;margin:0 0 14px;letter-spacing:-.02em}dialog .close{float:right;background:transparent;color:inherit;border-color:rgba(148,163,184,.28)}${EDITOR_CSS}`;
+    const style=this.document.createElement('style');style.textContent=`:host{all:initial;color-scheme:light dark}img{display:block;width:100%;height:100%;object-fit:fill;pointer-events:none}img[hidden],.reader[hidden]{display:none}.reader{position:absolute;inset:0;box-sizing:border-box;padding:58px 20px 20px;overflow:auto;pointer-events:auto;background:rgba(13,19,33,.94);backdrop-filter:blur(12px);color:#f1f5f9;font:500 15.5px/1.72 "Pretendard Variable",Pretendard,"Noto Sans KR","Malgun Gothic",sans-serif;white-space:pre-wrap;word-break:keep-all;user-select:text;border:1px solid rgba(56,189,248,.35);border-radius:10px;box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}.reader-bar{position:sticky;top:-42px;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(148,163,184,.2);font-size:12.5px;color:#94a3b8}.reader-copy{min-height:30px;padding:4px 10px;font-size:12px;background:rgba(37,99,235,.88);border-color:transparent;color:#fff}.reader-copy:hover{background:#2563eb}.toolbar{position:absolute;right:8px;top:8px;z-index:2;display:flex;gap:5px;align-items:center;flex-wrap:wrap;padding:5px 7px;background:rgba(15,23,42,.88);backdrop-filter:blur(12px);color:#f1f5f9;border:1px solid rgba(148,163,184,.24);border-radius:12px;font:600 12px "Pretendard Variable",Pretendard,system-ui;pointer-events:auto;box-shadow:0 8px 24px rgba(0,0,0,.35);transition:opacity .18s ease,padding .18s ease}.toolbar.collapsed{padding:3px;opacity:.34;background:rgba(15,23,42,.72)}.toolbar.collapsed:hover{opacity:1}.toolbar.collapsed>*:not(.expand-btn){display:none}.expand-btn{display:none;min-height:26px;padding:3px 9px;font-size:11.5px;border-radius:8px}.toolbar.collapsed .expand-btn{display:inline-flex;align-items:center;gap:4px}button{font:600 12px "Pretendard Variable",Pretendard,system-ui;min-height:34px;background:rgba(30,41,59,.85);color:#f1f5f9;border:1px solid rgba(148,163,184,.25);border-radius:8px;padding:6px 10px;cursor:pointer;transition:background-color .15s ease,border-color .15s ease}button.accent{background:linear-gradient(135deg,#2563eb,#0891b2);border-color:transparent;color:#fff}button:hover{background:rgba(51,65,85,.95);border-color:#38bdf8}button.accent:hover{filter:brightness(1.08)}button:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}dialog{box-sizing:border-box;background:#ffffff;color:#0f172a;border:1px solid rgba(15,23,42,.14);border-radius:18px;padding:22px;max-width:960px;width:calc(100vw - 32px);max-height:92vh;overflow:auto;pointer-events:auto;box-shadow:0 24px 64px rgba(15,23,42,.35)}@media(prefers-color-scheme:dark){dialog{background:#131a29;color:#f1f5f9;border-color:rgba(148,163,184,.22);box-shadow:0 24px 64px rgba(0,0,0,.7)}}dialog::backdrop{background:rgba(2,6,23,.65);backdrop-filter:blur(4px)}dialog h2{font:750 18px "Pretendard Variable",Pretendard,system-ui;margin:0 0 14px;letter-spacing:-.02em}dialog .close{float:right;background:transparent;color:inherit;border-color:rgba(148,163,184,.28)}${EDITOR_CSS}`;
     const overlay=this.document.createElement('img');overlay.src=dataUrl;overlay.alt=result.translation.slice(0,12000);
     const reader=this.document.createElement('div');reader.className='reader';reader.hidden=true;
     const readerBar=this.document.createElement('div');readerBar.className='reader-bar';
@@ -343,8 +368,10 @@ export class ImageOverlays {
     copyBtn.onclick=async()=>{try{await navigator.clipboard.writeText(readerText.textContent);copyBtn.textContent='복사됨';setTimeout(()=>{copyBtn.textContent='전체 복사';},1500);}catch{copyBtn.textContent='드래그해 복사';}};
     readerBar.append(readerHint,copyBtn);reader.append(readerBar,readerText);
     const toolbar=this.document.createElement('div');toolbar.className='toolbar';toolbar.append(languageBadge(this.document,result.sourceLanguage));
-    const state={host,shadow,overlay,reader,toolbar,target,src,image,result,dataUrl,original:false,reading:false,viewportOverlay};
+    const state={host,shadow,overlay,reader,toolbar,target,src,image,result,dataUrl,original:false,reading:false,collapsed:false,viewportOverlay};
     const button=(label,onclick,cls='')=>{const el=this.document.createElement('button');el.textContent=label;if(cls)el.className=cls;el.onclick=onclick;toolbar.append(el);return el;};
+    const expandBtn=button('도구',()=>{state.collapsed=false;toolbar.classList.remove('collapsed');},'expand-btn');
+    expandBtn.title='식질 도구 툴바 다시 펼치기';
     const readerToggle=button('텍스트 보기',()=>{
       state.reading=!state.reading;
       reader.hidden=!state.reading;
@@ -358,6 +385,7 @@ export class ImageOverlays {
       overlay.hidden=state.original;
       toggle.textContent=state.original?'식질 보기':'원본 보기';
     });
+    button('숨기기',()=>{state.collapsed=true;toolbar.classList.add('collapsed');});
     button('닫기',()=>this.remove(target));
     shadow.append(style,overlay,reader,toolbar);this.document.documentElement.append(host);this.live.set(target,state);if(!viewportOverlay)this.resize.observe(target);this.refresh();
   }

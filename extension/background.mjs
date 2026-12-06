@@ -95,7 +95,7 @@ function retryError(error,message,sender){
   while(retries.size>=16)retries.delete(retries.keys().next().value);
   const retryToken=crypto.randomUUID();retries.set(retryToken,{message:{...message},errorCode:result.code,notBefore:Date.now()+Math.max(0,Number(result.retryAfterMs)||0),sender,expires:Date.now()+600000});return{...result,retryToken};
 }
-const pageActions=new Set(['AUTO_TRANSLATE','TEXT_TRANSLATE','TITLE_TRANSLATE','COMPOSER_TRANSLATE','REPLACE_X_DRAFT','CANCEL_TRANSLATION','GET_PUBLIC_STATE','IMAGE_TRANSLATE','RETRY_TRANSLATION']);
+const pageActions=new Set(['AUTO_TRANSLATE','TEXT_TRANSLATE','TITLE_TRANSLATE','COMPOSER_TRANSLATE','REPLACE_X_DRAFT','CANCEL_TRANSLATION','GET_PUBLIC_STATE','IMAGE_TRANSLATE','IMAGE_EDIT_REGION','RETRY_TRANSLATION']);
 const privileged=new Set(['status','models','login','cancelLogin','switchAccount','logout','settings','pause','resume','ocrLanguages','clearCache','image','ocr','setProviderKey','detectCli']);
 function native(action, payload={}, attempt=0) {
   if(!port) {
@@ -222,6 +222,10 @@ async function handle(message,sender,retry=false,task) {
       if(streamId)translationRoutes.set(streamId,{clientId:message.streamId,tabId:sender.tab.id,frameId:sender.frameId,documentId:sender.documentId});
       try{return await imageTranslate(message.dataUrl,message.mode,message.typeset===true,streamId);}finally{if(streamId)translationRoutes.delete(streamId);}
     }
+    if(message.type==='RESULT_IMAGE_EDIT') {
+      const state=await sync();if(state.queue.paused)await native('resume');
+      return native('editImageRegion',{dataUrl:message.dataUrl,original:message.original??'',translation:message.translation??'',targetLanguage:message.targetLanguage});
+    }
     if(message.type==='TRANSLATE_TEXT') {validateTexts(message.texts);const state=await sync();if(state.queue.paused)await native('resume');return native('translate',{texts:message.texts});}
     throw new AppError('forbidden','허용되지 않은 명령입니다.');
   }
@@ -256,6 +260,13 @@ async function handle(message,sender,retry=false,task) {
     if(!retry){if(remaining>1)await chrome.storage.session.set({[key]:{...ticket,remaining:remaining-1}});else await chrome.storage.session.remove(key);}
     const streamId=crypto.randomUUID();translationRoutes.set(streamId,{clientId:message.streamId,tabId:sender.tab.id,frameId:sender.frameId,documentId:sender.documentId});
     try{return await imageTranslate(message.dataUrl,settings.imageMode,true,streamId);}finally{translationRoutes.delete(streamId);}
+  }
+  if(message.type==='IMAGE_EDIT_REGION') {
+    const key=`image-ticket:${sender.tab.id}:${sender.frameId}`;const ticket=(await chrome.storage.session.get(key))[key];
+    const validJob=ticket&&(ticket.job===message.job||(Array.isArray(ticket.jobs)&&ticket.jobs.includes(message.job)));
+    if(!validJob||ticket.expires<Date.now()||ticket.documentId!==sender.documentId)throw new AppError('forbidden','이미지에서 번역을 다시 실행해 주세요.');
+    const current=await sync();if(current.queue.paused)await native('resume');
+    return native('editImageRegion',{dataUrl:message.dataUrl,original:message.original??'',translation:message.translation??'',targetLanguage:message.targetLanguage});
   }
   if(message.type==='COMPOSER_TRANSLATE') {
     if(sender.frameId!==0||!builtInSite(new URL(sender.url).hostname))throw new AppError('forbidden','유튜브 또는 X 작성란에서 다시 실행해 주세요.');
@@ -341,7 +352,7 @@ async function cropImage(tab,info) {
     shot=await chrome.tabs.captureVisibleTab(tab.windowId,{format:'png'});
   }
   const key=`ticket:${tab.id}:0`;const ticket=(await chrome.storage.session.get(key))[key];
-  await chrome.storage.session.set({[`image-ticket:${tab.id}:0`]:{job:reply.job,documentId:ticket.documentId,remaining:10,expires:Date.now()+600000}});
+  await chrome.storage.session.set({[`image-ticket:${tab.id}:0`]:{job:reply.job,documentId:ticket.documentId,remaining:40,expires:Date.now()+600000}});
   await chrome.tabs.sendMessage(tab.id,{
     type:'IMAGE_START',job:reply.job,directImage:reply.directImage===true,dataUrl:reply.dataUrl,originalImage,screenshot:shot,captures,fullWidth,fullHeight,
     rect:shot?reply.rect:null,viewport:shot?reply.viewport:null,

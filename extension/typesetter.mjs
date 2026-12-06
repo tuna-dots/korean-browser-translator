@@ -367,16 +367,38 @@ function inpaintComplexBox(ctx,originalCtx,box,canvasW,canvasH){
     return [median(rs),median(gs),median(bs)];
   };
 
-  // Detect extreme luminance jump across opposite box edges (e.g. white bubble next to black character cloak),
-  // while keeping smooth colorful gradients (like cyan-to-pink anime posters) on full gradient inpainting.
+  // Detect extreme luminance jump OR noisy/busy stroke-filled border strips (which would turn into plaid barcodes if stretched).
   const topMid=samplePx((rx1+rx2)/2,Math.max(0,ry1-2),true);
   const botMid=samplePx((rx1+rx2)/2,Math.min(sh-1,ry2+1),true);
   const leftMid=samplePx(Math.max(0,rx1-2),(ry1+ry2)/2,false);
   const rightMid=samplePx(Math.min(sw-1,rx2+1),(ry1+ry2)/2,false);
   const harshEdge=Math.max(Math.abs(luma(topMid)-luma(botMid)),Math.abs(luma(leftMid)-luma(rightMid)))>115;
 
-  if(harshEdge){
-    // Softly attenuate high-contrast lettering without painting an ugly blurred barcode across character art.
+  // Measure jagged pixel-to-pixel jumps along the 4 borders; smooth sky gradients stay low while busy cover art spikes high.
+  let edgeJumps=0,edgeSteps=0;
+  const checkEdgeRow=(y)=>{
+    let prev=null;
+    for(let x=rx1;x<rx2;x+=4){
+      const c=samplePx(x,y,true);
+      if(prev){edgeSteps++;if(colorDist(c,prev)>48)edgeJumps++;}
+      prev=c;
+    }
+  };
+  const checkEdgeCol=(x)=>{
+    let prev=null;
+    for(let y=ry1;y<ry2;y+=4){
+      const c=samplePx(x,y,false);
+      if(prev){edgeSteps++;if(colorDist(c,prev)>48)edgeJumps++;}
+      prev=c;
+    }
+  };
+  checkEdgeRow(Math.max(0,ry1-2));checkEdgeRow(Math.min(sh-1,ry2+1));
+  checkEdgeCol(Math.max(0,rx1-2));checkEdgeCol(Math.min(sw-1,rx2+1));
+  const noisyBorder=edgeSteps>4&&(edgeJumps/edgeSteps)>0.22;
+
+  if(harshEdge||noisyBorder){
+    // Never stretch noisy/high-contrast edges into plaid barcode stripes.
+    // Instead, softly attenuate lettering strokes and lay a subtle frosted backdrop only if needed.
     for(let y=0;y<sh;y++){
       for(let x=0;x<sw;x++){
         const idx=(y*sw+x)*4;
@@ -384,8 +406,7 @@ function inpaintComplexBox(ctx,originalCtx,box,canvasW,canvasH){
         const px=[d[idx],d[idx+1],d[idx+2]];
         const yLuma=luma(px);
         const sat=Math.max(px[0],px[1],px[2])-Math.min(px[0],px[1],px[2]);
-        // Only softly clean near-black/near-white lettering strokes with surrounding local median.
-        if((yLuma<65||yLuma>235)&&sat<32){
+        if((yLuma<65||yLuma>235)&&sat<36){
           const rs=[],gs=[],bs=[];
           for(let dy=-4;dy<=4;dy+=2){
             for(let dx=-4;dx<=4;dx+=2){
@@ -459,6 +480,67 @@ function drawRoundedRect(ctx,x,y,w,h,r){
   }
 }
 
+function drawFeatheredPatch(ctx,patchImage,cropBox,document){
+  const w=Math.max(1,Math.round(cropBox.w)),h=Math.max(1,Math.round(cropBox.h));
+  const tmp=document.createElement('canvas');
+  tmp.width=w;tmp.height=h;
+  const tctx=tmp.getContext('2d');
+  tctx.drawImage(patchImage,0,0,w,h);
+  const feather=Math.min(20,Math.max(6,Math.round(Math.min(w,h)*0.1)));
+  // Apply smooth perimeter alpha fade so the edited crop blends invisibly into the untouched original image.
+  const imgData=tctx.getImageData(0,0,w,h);
+  const d=imgData.data;
+  for(let y=0;y<h;y++){
+    const fy=Math.min(1,(Math.min(y,h-1-y)+1)/feather);
+    for(let x=0;x<w;x++){
+      const fx=Math.min(1,(Math.min(x,w-1-x)+1)/feather);
+      const a=Math.min(fx,fy);
+      if(a<1){
+        const smooth=a*a*(3-2*a);
+        const idx=(y*w+x)*4+3;
+        d[idx]=Math.round(d[idx]*smooth);
+      }
+    }
+  }
+  tctx.putImageData(imgData,0,0);
+  ctx.drawImage(tmp,cropBox.x,cropBox.y,w,h);
+}
+
+export function planAiCropRegions(document,image,regions,mode='hybrid',maxRegions=8){
+  if(!['hybrid','all_ai'].includes(mode)||!Array.isArray(regions)||!regions.length)return [];
+  const width=image.naturalWidth||image.width,height=image.naturalHeight||image.height;
+  if(!width||!height)return [];
+  const source=document.createElement('canvas');source.width=width;source.height=height;
+  const original=source.getContext('2d');original.drawImage(image,0,0,width,height);
+  const padPx=Math.max(3,Math.round(width/420));
+  const crops=[];
+  for(let index=0;index<regions.length&&crops.length<maxRegions;index++){
+    const region=regions[index];
+    if(region.hidden||!region.translation?.trim())continue;
+    const rawBox=pixelBox(region,width,height,padPx);
+    if(rawBox.w<16||rawBox.h<14)continue;
+    if(mode==='hybrid'){
+      const colors=colorsAt(original,rawBox,width,height);
+      const bubble=!colors.complex?detectBubbleInterior(original,rawBox,colors.backgroundRgb,width,height):null;
+      // Keep clean solid speech bubbles on fast, zero-cost canvas flood-fill; send complex artwork/cover crops to AI edit.
+      if(bubble)continue;
+    }
+    const marginX=Math.min(48,Math.max(18,Math.round(rawBox.w*0.2)));
+    const marginY=Math.min(48,Math.max(18,Math.round(rawBox.h*0.2)));
+    const cx=Math.max(0,rawBox.x-marginX),cy=Math.max(0,rawBox.y-marginY);
+    const cx2=Math.min(width,rawBox.x+rawBox.w+marginX),cy2=Math.min(height,rawBox.y+rawBox.h+marginY);
+    const cw=Math.max(16,cx2-cx),ch=Math.max(16,cy2-cy);
+    const scale=Math.min(1,768/Math.max(cw,ch));
+    const cropCanvas=document.createElement('canvas');
+    cropCanvas.width=Math.max(16,Math.round(cw*scale));
+    cropCanvas.height=Math.max(16,Math.round(ch*scale));
+    cropCanvas.getContext('2d').drawImage(source,cx,cy,cw,ch,0,0,cropCanvas.width,cropCanvas.height);
+    const dataUrl=cropCanvas.toDataURL('image/png');
+    crops.push({index,region,cropBox:{x:cx,y:cy,w:cw,h:ch},dataUrl});
+  }
+  return crops;
+}
+
 export function typesetImage(document,image,regions,{guides=false,selected=-1}={}){
   const canvas=document.createElement('canvas');canvas.width=image.naturalWidth||image.width;canvas.height=image.naturalHeight||image.height;const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0,canvas.width,canvas.height);
   // Sample from the untouched image so one erased block cannot alter another block's colors.
@@ -466,9 +548,14 @@ export function typesetImage(document,image,regions,{guides=false,selected=-1}={
   const padPx=Math.max(3,Math.round(canvas.width/420));
   const meta=new Map();
 
-  // Pass 1: Erase original lettering cleanly.
+  // Pass 1: Erase original lettering cleanly (or composite AI-edited crop patch).
   regions.forEach((region,index)=>{
     if(region.hidden)return;
+    if(region.aiPatchImage&&region.aiCropBox&&!region.ignoreAiPatch){
+      drawFeatheredPatch(ctx,region.aiPatchImage,region.aiCropBox,document);
+      meta.set(index,{aiPatched:true});
+      return;
+    }
     const rawBox=pixelBox(region,canvas.width,canvas.height,padPx);
     const colors=colorsAt(original,rawBox,canvas.width,canvas.height);
     region.detectedBackground=colors.background;
@@ -507,6 +594,15 @@ export function typesetImage(document,image,regions,{guides=false,selected=-1}={
   regions.forEach((region,index)=>{
     if(region.hidden)return;
     const info=meta.get(index);
+    if(info?.aiPatched){
+      if(guides){
+        const guideBox=pixelBox(region,canvas.width,canvas.height);
+        ctx.strokeStyle=index===selected?'#2563eb':'#10b981';
+        ctx.lineWidth=Math.max(1.5,canvas.width/650);
+        ctx.strokeRect(guideBox.x,guideBox.y,guideBox.w,guideBox.h);
+      }
+      return;
+    }
     const colors=info?.colors;
     const baseBox=info?.textBox??pixelBox(region,canvas.width,canvas.height);
     const box={...baseBox};

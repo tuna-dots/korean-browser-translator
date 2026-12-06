@@ -2,6 +2,7 @@ import{rpc}from './rpc.mjs';
 import{languageBadge}from './language-badge.mjs';
 import{imageFrom,prepareImage,sliceImageTiles,mergeTileRegions}from './image-utils.mjs';
 import{TypesetEditor,EDITOR_CSS}from './typeset-editor.mjs';
+import{planAiCropRegions}from './typesetter.mjs';
 import{requireTarget,targetName}from '../shared/target-language.mjs';
 export {prepareImage} from './image-utils.mjs';
 const $=id=>document.getElementById(id);let dataUrl='';let sourceImage=null;
@@ -39,6 +40,23 @@ async function translateImage(retryToken){if(!dataUrl||$('translate').disabled)r
       tileResults.push({tile:tiles[i],result:part});
     }
     result=mergeTileRegions(tileResults,img.naturalWidth||img.width,img.naturalHeight||img.height);
+  }
+  const editMode=settings.settings?.imageEditMode??'canvas';
+  if($('typeset').checked&&result.regions?.length&&(editMode==='hybrid'||editMode==='all_ai')){
+    const crops=planAiCropRegions(document,img,result.regions,editMode);
+    if(crops.length){
+      let done=0;
+      for(let i=0;i<crops.length;i+=2){
+        await Promise.all(crops.slice(i,i+2).map(async crop=>{
+          startResultTicker(`AI 크롭 식질 편집 중… (${done+1}/${crops.length})`);
+          try{
+            const edited=await rpc('RESULT_IMAGE_EDIT',{dataUrl:crop.dataUrl,original:crop.region.original,translation:crop.region.translation,targetLanguage:result.targetLanguage??'ko'});
+            if(edited?.dataUrl){crop.region.aiPatchImage=await imageFrom(edited.dataUrl);crop.region.aiCropBox=crop.cropBox;}
+          }catch{}
+          finally{done++;}
+        }));
+      }
+    }
   }
   stopResultTicker();
   await show(result);

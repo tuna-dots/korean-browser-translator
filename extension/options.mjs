@@ -23,6 +23,57 @@ const examples = {
   faithful: '이번 방송은 정말 멋졌어요. 다음 방송이 무척 기다려져요!',
   community: '이번 방송 ㄹㅇ 좋았다. 다음 방송 벌써 기다려짐!',
 };
+const IMAGE_EDIT_PRESETS = {
+  gemini_api: [
+    ['', '기본값 · gemini-2.5-flash-image'],
+    ['gemini-2.5-flash-image', 'gemini-2.5-flash-image (Nano Banana · 권장)'],
+    ['gemini-3-pro-image-preview', 'gemini-3-pro-image-preview (고화질)'],
+    ['gemini-2.0-flash-exp-image-generation', 'gemini-2.0-flash-exp-image-generation'],
+  ],
+  openai_api: [
+    ['', '기본값 · gpt-image-1'],
+    ['gpt-image-1', 'gpt-image-1 (권장)'],
+    ['gpt-image-1-mini', 'gpt-image-1-mini (빠름 · 저렴)'],
+    ['gpt-image-1.5', 'gpt-image-1.5 (고품질)'],
+  ],
+  auto: [
+    ['', '자동 기본 모델 (Gemini/OpenAI 자동)'],
+    ['gemini-2.5-flash-image', 'Gemini · gemini-2.5-flash-image'],
+    ['gemini-3-pro-image-preview', 'Gemini · gemini-3-pro-image-preview'],
+    ['gpt-image-1', 'OpenAI · gpt-image-1'],
+    ['gpt-image-1-mini', 'OpenAI · gpt-image-1-mini'],
+  ],
+};
+
+function updateImageEditUI() {
+  const providerEl = $('imageEditProvider');
+  const presetEl = $('imageEditModelPreset');
+  const modelEl = $('imageEditModel');
+  const badgeEl = $('image-edit-key-badge');
+  if (!providerEl || !presetEl || !modelEl) return;
+  const prov = providerEl.value || 'auto';
+  const presets = IMAGE_EDIT_PRESETS[prov] ?? IMAGE_EDIT_PRESETS.auto;
+  const currentModel = modelEl.value.trim();
+  presetEl.replaceChildren(...presets.map(([val, label]) => new Option(label, val)));
+  if (presets.some(([val]) => val === currentModel)) presetEl.value = currentModel;
+  else presetEl.value = '';
+  if (badgeEl) {
+    const pKeys = status?.providerKeys ?? {};
+    const hasOpenAI = Boolean(pKeys.openai_api?.configured);
+    const hasGemini = Boolean(pKeys.gemini_api?.configured);
+    if (prov === 'openai_api') {
+      badgeEl.textContent = hasOpenAI ? 'OpenAI 키 준비됨' : 'OpenAI 키 미등록';
+      badgeEl.dataset.state = hasOpenAI ? 'running' : 'paused';
+    } else if (prov === 'gemini_api') {
+      badgeEl.textContent = hasGemini ? 'Gemini 키 준비됨' : 'Gemini 키 미등록';
+      badgeEl.dataset.state = hasGemini ? 'running' : 'paused';
+    } else {
+      const ready = [hasGemini ? 'Gemini' : '', hasOpenAI ? 'OpenAI' : ''].filter(Boolean);
+      badgeEl.textContent = ready.length ? `${ready.join(' · ')} 키 준비됨` : 'OpenAI/Gemini 키 미등록';
+      badgeEl.dataset.state = ready.length ? 'running' : 'paused';
+    }
+  }
+}
 
 function setDirty(flag) {
   dirty = flag;
@@ -160,6 +211,7 @@ function fillSettings(settings) {
     $('customModel').value = !hasOption && settings.model ? settings.model : '';
   }
   updateLimits();
+  updateImageEditUI();
   $('style-example').textContent = examples[settings.style] ?? examples.default;
   fillReasoning(settings.model, settings.reasoningEffort);
 }
@@ -169,6 +221,7 @@ function renderState(state, fill = false) {
   if (fill || !dirty) fillSettings({ ...DEFAULTS, ...state.settings });
   updateProviderDots(state);
   updateProviderUI($('provider').value || state.settings?.provider || 'chatgpt_oauth');
+  updateImageEditUI();
 
   const active = state.accounts.find(a => a.id === state.active);
   $('account-status').textContent = active?.connected
@@ -351,6 +404,18 @@ for (const key of Object.keys(limitNames)) {
 $('model').addEventListener('change', () => {
   if ($('customModel')) $('customModel').value = '';
   fillReasoning($('model').value, undefined, true);
+});
+$('imageEditProvider')?.addEventListener('change', () => {
+  updateImageEditUI();
+  setDirty(true);
+});
+$('imageEditModelPreset')?.addEventListener('change', () => {
+  if ($('imageEditModel')) $('imageEditModel').value = $('imageEditModelPreset').value;
+  setDirty(true);
+});
+$('imageEditModel')?.addEventListener('input', () => {
+  updateImageEditUI();
+  setDirty(true);
 });
 $('reasoningEffort').addEventListener('change', () => fillReasoning($('model').value));
 

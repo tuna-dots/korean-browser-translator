@@ -2,7 +2,7 @@ import {normalizeDomains} from './auto-sites.mjs';
 import {isStandaloneNickname,readableText} from './non-prose.mjs';
 import {TARGET_LANGUAGES} from './target-language.mjs';
 import {PROVIDER_IDS,CLI_PRESETS,normalizeEndpoint} from './providers.mjs';
-export const VERSION = '1.2.4';
+export const VERSION = '1.3.0';
 export const HOST = 'com.local.korean_translator';
 export const DEFAULTS = Object.freeze({
   enabled: true, youtube: true, x: true, autoExpandText: false, autoExpandReplies: false, autoDomains: [], targetLanguage: 'ko',
@@ -12,7 +12,7 @@ export const DEFAULTS = Object.freeze({
   reasoningEffort: 'default',
   batchSize: 12, requestsPerMinute: 12, maxQueue: 120, maxConcurrent: 2,
   requestsPerMinuteUnlimited: false, batchSizeUnlimited: false, maxQueueUnlimited: false, maxConcurrentUnlimited: false,
-  imageMode: 'vision', imageTiling: true, imageQuality: 'balanced', ocrLanguage: '', showOriginal: true, style: 'default', fontSize: 16
+  imageMode: 'vision', imageTiling: true, imageQuality: 'balanced', imageProvider: 'same', imageModel: '', imageEditMode: 'canvas', imageEditProvider: 'auto', imageEditModel: '', ocrLanguage: '', showOriginal: true, style: 'default', fontSize: 16
 });
 export const LIMITS = Object.freeze({ text: 6000, batch: 24, input: 16000, imageBytes: 3 * 1024 * 1024, output: 120000 });
 export const COMPOSER_GUIDANCE_LIMIT = 600;
@@ -136,6 +136,26 @@ export function validateSettings(value) {
   if ('imageQuality' in value) {
     if (!['fast', 'balanced', 'high'].includes(value.imageQuality)) throw new AppError('invalid_settings', '이미지 화질 설정이 올바르지 않습니다.');
     out.imageQuality = value.imageQuality;
+  }
+  if ('imageProvider' in value) {
+    if (typeof value.imageProvider !== 'string' || (value.imageProvider !== 'same' && !PROVIDER_IDS.includes(value.imageProvider))) throw new AppError('invalid_settings', '이미지 인식 공급자 설정이 올바르지 않습니다.');
+    out.imageProvider = value.imageProvider;
+  }
+  if ('imageModel' in value) {
+    if (typeof value.imageModel !== 'string' || value.imageModel.length > 150) throw new AppError('invalid_settings', '이미지 인식 모델 ID가 올바르지 않습니다.');
+    out.imageModel = value.imageModel.trim();
+  }
+  if ('imageEditMode' in value) {
+    if (!['canvas', 'hybrid', 'all_ai'].includes(value.imageEditMode)) throw new AppError('invalid_settings', '이미지 식질 방식 설정이 올바르지 않습니다.');
+    out.imageEditMode = value.imageEditMode;
+  }
+  if ('imageEditProvider' in value) {
+    if (!['auto', 'openai_api', 'gemini_api'].includes(value.imageEditProvider)) throw new AppError('invalid_settings', '이미지 편집 API 공급자 설정이 올바르지 않습니다.');
+    out.imageEditProvider = value.imageEditProvider;
+  }
+  if ('imageEditModel' in value) {
+    if (typeof value.imageEditModel !== 'string' || value.imageEditModel.length > 150) throw new AppError('invalid_settings', '이미지 편집 모델 ID가 올바르지 않습니다.');
+    out.imageEditModel = value.imageEditModel.trim();
   }
   if ('ocrLanguage' in value) {
     if (typeof value.ocrLanguage !== 'string' || value.ocrLanguage.length > 40) throw new AppError('invalid_settings', 'OCR 언어가 올바르지 않습니다.');

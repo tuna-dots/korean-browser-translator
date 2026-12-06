@@ -133,3 +133,59 @@ test('image typeset preserves valid Korean regions when copyright footer stays E
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('dedicated imageProvider/imageModel overrides text provider and editImageRegion supports Gemini and OpenAI APIs', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'kbt-img-edit-'));
+  const seen = [];
+  const fetcher = async (url, options = {}) => {
+    seen.push({ url: String(url), method: options.method ?? 'GET', isForm: options.body instanceof FormData });
+    if (String(url).includes('generativelanguage.googleapis.com') && String(url).includes(':streamGenerateContent')) {
+      const chunk = `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ original: 'ネル!!', translation: '네루!!', source_language: 'ja', regions: [{ box: [600, 50, 300, 250], original: 'ネル!!', translation: '네루!!', align: 'center', color: '#ffffff' }] }) }] } }] })}\n\n`;
+      return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(chunk)); c.close(); } }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
+    if (String(url).includes('generativelanguage.googleapis.com') && String(url).includes(':generateContent')) {
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgo=' } }] } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (String(url).includes('/images/edits')) {
+      return new Response(JSON.stringify({ data: [{ b64_json: '/9j/4AAQ' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    throw new Error('Unexpected URL: ' + url);
+  };
+  try {
+    const service = new Service(dir, () => {}, { vault: new Vault(dir, memCrypto()), fetcher });
+    await service.init();
+    await service.dispatch({ action: 'setProviderKey', provider: 'openai_api', apiKey: 'sk-test-openai' });
+    await service.dispatch({ action: 'setProviderKey', provider: 'gemini_api', apiKey: 'AIzaTestGeminiKey' });
+    await service.dispatch({
+      action: 'settings',
+      settings: {
+        provider: 'openai_api',
+        model: 'gpt-4.1-mini',
+        imageProvider: 'gemini_api',
+        imageModel: 'gemini-2.5-flash',
+        imageEditMode: 'hybrid',
+        imageEditProvider: 'gemini_api',
+        imageEditModel: 'gemini-2.5-flash-image',
+        enabled: true,
+      },
+    });
+    const imgRes = await service.dispatch({ action: 'image', dataUrl: 'data:image/png;base64,iVBORw0KGgo=', typeset: true });
+    assert.equal(imgRes.provider, 'gemini_api');
+    assert.equal(imgRes.model, 'gemini-2.5-flash');
+    assert.equal(imgRes.regions[0].translation, '네루!!');
+
+    const gemEdit = await service.dispatch({ action: 'editImageRegion', dataUrl: 'data:image/png;base64,iVBORw0KGgo=', original: 'ネル!!', translation: '네루!!', targetLanguage: 'ko' });
+    assert.equal(gemEdit.provider, 'gemini_api');
+    assert.equal(gemEdit.model, 'gemini-2.5-flash-image');
+    assert.match(gemEdit.dataUrl, /^data:image\/png;base64,/);
+
+    await service.dispatch({ action: 'settings', settings: { imageEditProvider: 'openai_api', imageEditModel: 'gpt-image-1', enabled: true } });
+    const oaiEdit = await service.dispatch({ action: 'editImageRegion', dataUrl: 'data:image/png;base64,iVBORw0KGgo=', original: 'ネル!!', translation: '네루!!', targetLanguage: 'ko' });
+    assert.equal(oaiEdit.provider, 'openai_api');
+    assert.equal(oaiEdit.model, 'gpt-image-1');
+    assert.match(oaiEdit.dataUrl, /^data:image\/jpeg;base64,/);
+    assert.ok(seen.some(s => s.url.includes('/images/edits') && s.isForm === true));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

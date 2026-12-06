@@ -10,7 +10,7 @@ import {TARGET_LANGUAGES,targetMissing,requireTarget,targetInstruction,targetMat
 import {restoreMissingEmoji} from '../shared/non-prose.mjs';
 import {validateReasoning} from '../shared/reasoning.mjs';
 import {TRANSLATION_FORMAT,IMAGE_TEXT_FORMAT,IMAGE_TYPESET_FORMAT,formatUnsupported} from './translation-format.mjs';
-import {listProviderModels,requestProvider} from './providers.mjs';
+import {listProviderModels,requestProvider,requestImageEdit,IMAGE_EDIT_DEFAULTS} from './providers.mjs';
 import {KEY_PROVIDERS,providerInfo} from '../shared/providers.mjs';
 
 const longLetterRun = /(\p{Letter})\1{11,}/gu;
@@ -187,8 +187,14 @@ export class TranslationAPI {
     };
     const emoji = 'Read emoji together with surrounding words: they may replace a word or convey emotion, slang or irony. Infer their role from context, not a fixed dictionary; preserve ambiguity when unclear. Keep every source emoji exactly, including modifiers and joined sequences, in the same order and corresponding place in its clause; adapt nearby grammar naturally. Keep reactions beside the thought they react to, preserve opening emoji at the start of their line, and place inline emoji beside the corresponding translated phrase. Copy the exact whitespace between consecutive emoji, including directly adjacent emoji. Do not spell out, explain, duplicate, remove, replace or add emoji. Example for Korean: "Wow, this is so 🔥!" -> "와, 이거 완전 🔥인데!". Emoji-only content stays unchanged.';
     const fullInstructions = `${instructions}\nTranslation style: ${styles[context.style] ?? styles.default}\n${emoji}`;
+    const activeProvider = context.isImageOverride
+      ? (currentSettings.imageProvider && currentSettings.imageProvider !== 'same' ? currentSettings.imageProvider : (currentSettings.provider ?? 'chatgpt_oauth'))
+      : (currentSettings.provider ?? 'chatgpt_oauth');
+    const activeModel = context.isImageOverride
+      ? ((currentSettings.imageModel ?? '').trim() || currentSettings.providerModels?.[activeProvider] || providerInfo(activeProvider).defaultModel || currentSettings.model)
+      : currentSettings.model;
     if (provider !== 'chatgpt_oauth') {
-      if (signal.aborted || (currentSettings.provider ?? 'chatgpt_oauth') !== provider || currentSettings.model !== context.model || currentSettings.style !== context.style || (currentSettings.targetLanguage ?? 'ko') !== (context.targetLanguage ?? 'ko')) {
+      if (signal.aborted || activeProvider !== provider || activeModel !== context.model || currentSettings.style !== context.style || (currentSettings.targetLanguage ?? 'ko') !== (context.targetLanguage ?? 'ko')) {
         throw new AppError('cancelled', '공급자 또는 번역 설정이 변경되어 이전 요청을 취소했습니다.');
       }
       try {
@@ -220,7 +226,7 @@ export class TranslationAPI {
     }
     const token = await this.auth.token(context.account);
     const currentAccount=await this.vault.active();
-    if(signal.aborted||(currentSettings.provider??'chatgpt_oauth')!=='chatgpt_oauth'||currentAccount?.id!==context.account.id||currentSettings.model!==context.model||currentSettings.style!==context.style||(currentSettings.reasoningEffort??'default')!==(context.reasoningEffort??'default')||(currentSettings.targetLanguage??'ko')!==(context.targetLanguage??'ko')||context.account.signingOut)throw new AppError('cancelled','계정 또는 번역 설정이 변경되어 이전 요청을 취소했습니다.');
+    if(signal.aborted||activeProvider!=='chatgpt_oauth'||currentAccount?.id!==context.account.id||activeModel!==context.model||currentSettings.style!==context.style||(currentSettings.reasoningEffort??'default')!==(context.reasoningEffort??'default')||(currentSettings.targetLanguage??'ko')!==(context.targetLanguage??'ko')||context.account.signingOut)throw new AppError('cancelled','계정 또는 번역 설정이 변경되어 이전 요청을 취소했습니다.');
     const body = { model: context.model, instructions: fullInstructions, input: [{ role: 'user', content }], store: false, stream: true };
     if(format)body.text={format};
     if(context.reasoningEffort&&context.reasoningEffort!=='default')body.reasoning={effort:validateReasoning(context.model,context.reasoningEffort)};
@@ -422,9 +428,83 @@ export class TranslationAPI {
       });
     }catch(error){if(shouldHalt(error))this.scheduler.pause({code:error.code,message:error.message});throw error;}
   }
+  async imageContext() {
+    const settings = await this.vault.settings();
+    const overrideProvider = settings.imageProvider && settings.imageProvider !== 'same' ? settings.imageProvider : '';
+    const overrideModel = (settings.imageModel ?? '').trim();
+    if (!overrideProvider && !overrideModel) return this.context();
+    const provider = overrideProvider || (settings.provider ?? 'chatgpt_oauth');
+    if (provider === 'chatgpt_oauth') {
+      const account = await this.vault.active();
+      const models = await this.models(false, account);
+      const chosen = overrideModel || settings.providerModels?.chatgpt_oauth || settings.model;
+      if (!chosen) throw new AppError('model_missing', '이미지 인식용 모델을 선택해 주세요.');
+      if (!models.some(m => m.slug === chosen)) throw new AppError('model_missing', '선택한 이미지 인식 모델을 현재 ChatGPT 계정에서 사용할 수 없습니다.');
+      const reasoningEffort = validateReasoning(chosen, settings.reasoningEffort ?? 'default');
+      return { provider, account, model: chosen, style: settings.style, reasoningEffort, targetLanguage: settings.targetLanguage ?? 'ko', isImageOverride: true };
+    }
+    const info = providerInfo(provider);
+    const apiKey = KEY_PROVIDERS.includes(provider) ? await this.vault.getProviderKey(provider) : '';
+    if (info.auth === 'api_key' && !apiKey) throw new AppError('not_connected', `이미지 인식 공급자(${info.name})의 API 키를 ‘연결 · 공급자’ 탭에서 먼저 저장해 주세요.`);
+    const chosen = overrideModel || settings.providerModels?.[provider] || info.defaultModel || settings.model;
+    if (provider !== 'cli' && !chosen) throw new AppError('model_missing', `이미지 인식 공급자(${info.name})의 모델을 선택하거나 입력해 주세요.`);
+    const reasoningEffort = info.supportsReasoning ? validateReasoning(chosen, settings.reasoningEffort ?? 'default') : 'default';
+    return {
+      provider,
+      account: { id: provider },
+      apiKey,
+      localEndpoint: settings.localEndpoint,
+      cliPreset: settings.cliPreset,
+      cliCommand: settings.cliCommand,
+      cliArgs: settings.cliArgs,
+      model: chosen,
+      style: settings.style,
+      reasoningEffort,
+      targetLanguage: settings.targetLanguage ?? 'ko',
+      isImageOverride: true,
+    };
+  }
+  async editImageRegion({ dataUrl, original = '', translation = '', targetLanguage } = {}) {
+    if (typeof dataUrl !== 'string' || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(dataUrl) || dataUrl.length > LIMITS.imageBytes * 4 / 3 + 100) {
+      throw new AppError('invalid_image', '크롭 이미지 형식이 올바르지 않거나 너무 큽니다.');
+    }
+    if (typeof translation !== 'string' || !translation.trim() || translation.length > 2000) {
+      throw new AppError('invalid_input', '편집할 번역문이 올바르지 않습니다.');
+    }
+    const settings = await this.vault.settings();
+    let provider = settings.imageEditProvider ?? 'auto';
+    if (provider === 'auto') {
+      const preferred = settings.imageProvider && settings.imageProvider !== 'same' ? settings.imageProvider : (settings.provider ?? 'chatgpt_oauth');
+      const hasOpenAI = Boolean(await this.vault.getProviderKey('openai_api'));
+      const hasGemini = Boolean(await this.vault.getProviderKey('gemini_api'));
+      if (preferred === 'openai_api' && hasOpenAI) provider = 'openai_api';
+      else if (preferred === 'gemini_api' && hasGemini) provider = 'gemini_api';
+      else if (hasGemini) provider = 'gemini_api';
+      else if (hasOpenAI) provider = 'openai_api';
+      else throw new AppError('not_connected', 'AI 크롭 편집을 사용하려면 ‘연결 · 공급자’ 탭에서 OpenAI API 또는 Google Gemini API 키를 저장해 주세요.');
+    }
+    const apiKey = await this.vault.getProviderKey(provider);
+    if (!apiKey) {
+      const name = providerInfo(provider).name;
+      throw new AppError('not_connected', `이미지 편집 전용 공급자(${name})의 API 키를 ‘연결 · 공급자’ 탭에서 저장해 주세요.`);
+    }
+    const model = (settings.imageEditModel ?? '').trim() || IMAGE_EDIT_DEFAULTS[provider];
+    return this.scheduler.enqueue(signal => requestImageEdit({
+      provider,
+      model,
+      apiKey,
+      dataUrl,
+      original: String(original ?? ''),
+      translation: translation.trim(),
+      targetLanguage: targetLanguage || settings.targetLanguage || 'ko',
+      quality: settings.imageQuality ?? 'balanced',
+      signal,
+      fetcher: this.fetcher,
+    }));
+  }
   async image(dataUrl,typeset=false,onActivity=()=>{}) {
     if (typeof dataUrl !== 'string' || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(dataUrl) || dataUrl.length > LIMITS.imageBytes*4/3+100) throw new AppError('invalid_image', 'PNG/JPEG 이미지는 3MB까지 인식할 수 있습니다.');
-    onActivity('queued');const context = await this.context(); const provider = context.provider ?? 'chatgpt_oauth'; const key = `${context.account.id}:${context.model}`;
+    onActivity('queued');const context = await this.imageContext(); const provider = context.provider ?? 'chatgpt_oauth'; const key = `${context.account.id}:${context.model}`;
     const formatKey = `img:${provider}:${key}`;
     try {
       const runImage = async (repairMode = '') => this.scheduler.enqueue(async signal => {
@@ -468,7 +548,7 @@ export class TranslationAPI {
       const blocks=typeset?result.regions:[{original:result.original,translation:result.translation}];
       const wrong=blocks.map((block,index)=>({block,index})).filter(({block})=>targetMissing(block.original,block.translation,context.targetLanguage));
       if(wrong.length){
-        const current=await this.context();if((current.provider??'chatgpt_oauth')!==provider||current.account.id!==context.account.id||current.model!==context.model||current.style!==context.style||current.reasoningEffort!==context.reasoningEffort||current.targetLanguage!==context.targetLanguage)throw new AppError('cancelled','번역 설정이 변경되어 이미지 번역을 취소했습니다.');
+        const current=await this.imageContext();if((current.provider??'chatgpt_oauth')!==provider||current.account.id!==context.account.id||current.model!==context.model||current.style!==context.style||current.reasoningEffort!==context.reasoningEffort||current.targetLanguage!==context.targetLanguage)throw new AppError('cancelled','번역 설정이 변경되어 이미지 번역을 취소했습니다.');
         for(let offset=0;offset<wrong.length;){
           const batch=[];let characters=0;
           while(offset<wrong.length&&batch.length<LIMITS.batch&&characters+wrong[offset].block.original.length<=LIMITS.input){const entry=wrong[offset++];characters+=entry.block.original.length;batch.push(entry);}

@@ -486,3 +486,106 @@ export async function requestProvider({
 
   throw new AppError('invalid_settings', `지원하지 않는 번역 공급자입니다: ${provider}`);
 }
+
+export const IMAGE_EDIT_DEFAULTS = Object.freeze({
+  openai_api: 'gpt-image-1',
+  gemini_api: 'gemini-2.5-flash-image',
+});
+
+export async function requestImageEdit({
+  provider,
+  model,
+  apiKey = '',
+  dataUrl,
+  original = '',
+  translation = '',
+  targetLanguage = 'ko',
+  quality = 'balanced',
+  signal,
+  fetcher = fetch,
+}) {
+  if (!['openai_api', 'gemini_api'].includes(provider)) {
+    throw new AppError('image_edit_unsupported', '이미지 AI 크롭 편집은 OpenAI API 또는 Google Gemini API에서 지원합니다.');
+  }
+  if (!apiKey) {
+    const label = provider === 'openai_api' ? 'OpenAI API' : 'Google Gemini API';
+    throw new AppError('not_connected', `이미지 편집을 사용하려면 설정에서 ${label} 키를 입력해 주세요.`);
+  }
+  const { mimeType, base64 } = parseDataUrl(dataUrl);
+  const resolvedModel = (model || IMAGE_EDIT_DEFAULTS[provider] || '').trim();
+  const targetLabel = targetLanguage === 'ko' ? 'Korean' : targetLanguage === 'en' ? 'English' : targetLanguage;
+  const editPrompt = [
+    `This is a cropped region from a manga, comic, or poster illustration.`,
+    `1. Cleanly erase the original lettering (${original ? JSON.stringify(original.slice(0, 240)) : 'foreign text'}) and seamlessly reconstruct the underlying background artwork, hair, clothing, gradients, or speech bubble.`,
+    `2. Typeset ONLY the exact ${targetLabel} translation: ${JSON.stringify(String(translation).slice(0, 500))}.`,
+    `3. Match the original typography energy, contrast, outline style, and readability. Keep all new text comfortably inside the central area (at least 10% away from the outer crop edges) so it blends seamlessly when pasted back.`,
+    `4. Do NOT alter faces, characters, colors, or framing outside the text area. Do not add extra words or watermarks.`,
+  ].join('\n');
+
+  const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(120000)]) : AbortSignal.timeout(120000);
+
+  if (provider === 'openai_api') {
+    const bytes = Buffer.from(base64, 'base64');
+    const form = new FormData();
+    form.append('model', resolvedModel);
+    form.append('image', new Blob([bytes], { type: mimeType }), mimeType === 'image/jpeg' ? 'crop.jpg' : 'crop.png');
+    form.append('prompt', editPrompt);
+    form.append('size', 'auto');
+    form.append('quality', quality === 'fast' ? 'low' : quality === 'high' ? 'high' : 'medium');
+    form.append('output_format', 'jpeg');
+    form.append('output_compression', '88');
+    const response = await checkedFetch(`${OPENAI_BASE}/images/edits`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+      signal: requestSignal,
+    }, fetcher);
+    const json = await response.json();
+    const outB64 = json?.data?.[0]?.b64_json;
+    if (typeof outB64 !== 'string' || !outB64.length) {
+      throw new AppError('image_edit_refused', '이미지 편집 모델에서 결과 이미지를 받지 못했습니다.');
+    }
+    if (outB64.length > 820000) {
+      throw new AppError('output_limit', '편집된 이미지 조각이 너무 커서 기본 식질로 대체합니다.');
+    }
+    return { dataUrl: `data:image/jpeg;base64,${outB64}`, provider, model: resolvedModel };
+  }
+
+  // Google Gemini native image editing (gemini-2.5-flash-image, gemini-3-pro-image-preview, etc.)
+  const url = `${GEMINI_BASE}/models/${encodeURIComponent(resolvedModel)}:generateContent`;
+  const body = {
+    contents: [{
+      role: 'user',
+      parts: [
+        { text: editPrompt },
+        { inlineData: { mimeType, data: base64 } },
+      ],
+    }],
+    generationConfig: {
+      responseModalities: ['IMAGE', 'TEXT'],
+    },
+  };
+  const response = await checkedFetch(url, {
+    method: 'POST',
+    headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: requestSignal,
+  }, fetcher);
+  const json = await response.json();
+  const blockReason = json?.promptFeedback?.blockReason;
+  const candidate = json?.candidates?.[0];
+  if (blockReason || candidate?.finishReason === 'SAFETY' || candidate?.finishReason === 'IMAGE_SAFETY') {
+    throw new AppError('image_edit_refused', '이미지 편집 모델이 안전 정책으로 이 영역의 편집을 거절했습니다.');
+  }
+  const parts = candidate?.content?.parts ?? [];
+  const imgPart = parts.find(p => p?.inlineData?.data || p?.inline_data?.data);
+  const outData = imgPart?.inlineData?.data ?? imgPart?.inline_data?.data;
+  const outMime = imgPart?.inlineData?.mimeType ?? imgPart?.inline_data?.mime_type ?? 'image/png';
+  if (typeof outData !== 'string' || !outData.length) {
+    throw new AppError('image_edit_refused', 'Gemini 이미지 편집 모델이 이미지를 반환하지 않았습니다.');
+  }
+  if (outData.length > 820000) {
+    throw new AppError('output_limit', '편집된 이미지 조각이 너무 커서 기본 식질로 대체합니다.');
+  }
+  return { dataUrl: `data:${outMime};base64,${outData}`, provider, model: resolvedModel };
+}

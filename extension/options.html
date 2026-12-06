@@ -19,7 +19,7 @@
       <div class="topbar-meta">
         <span id="active-provider-pill" class="tag">ChatGPT 로그인</span>
         <span id="running" class="tag" data-state="paused">확인 중</span>
-        <span id="app-version" class="tag">v1.3.6</span>
+        <span id="app-version" class="tag">v1.3.7</span>
       </div>
     </header>
 
@@ -387,9 +387,9 @@
             <div class="card-head">
               <div class="card-title">
                 <span class="card-num" aria-hidden="true">AI</span>
-                <h2>이미지 전용 API · 모델 &amp; AI 크롭 식질</h2>
+                <h2>이미지 인식(Vision) 전용 API · 모델</h2>
               </div>
-              <span id="image-edit-key-badge" class="tag" data-state="paused">키 확인 중</span>
+              <span id="image-edit-key-badge" class="tag" data-state="running">로컬 캔버스 식질 (추가 비용 0원)</span>
             </div>
 
             <div class="pair">
@@ -404,7 +404,7 @@
                   <option value="claude_api">Anthropic Claude API</option>
                   <option value="local_llm">로컬 LLM (Ollama · LM Studio)</option>
                 </select>
-                <small>일반 댓글·텍스트 번역과 별개로 이미지 글자 인식·번역에 쓸 공급자를 지정할 수 있습니다.</small>
+                <small>일반 댓글·텍스트 번역과 별개로 이미지 글자 인식·번역에만 쓸 공급자를 지정할 수 있습니다.</small>
               </div>
               <div>
                 <label for="imageModelSelect">이미지 인식 모델 선택 (실시간 목록)</label>
@@ -424,40 +424,8 @@
               </div>
             </div>
 
-            <div class="pair field">
-              <div>
-                <label for="imageEditMode">식질 렌더링 방식</label>
-                <select id="imageEditMode">
-                  <option value="canvas">기본 캔버스 식질 (빠름 · 무료)</option>
-                  <option value="hybrid">하이브리드 · AI 배경 복원 + 팝아트/선명한 한글 (권장 · 한글 깨짐 0%)</option>
-                  <option value="hybrid_styled">하이브리드 · AI 특수폰트 직접 식질 (표지·효과음용 · Pro / gpt-image-1 추천)</option>
-                  <option value="all_ai">전체 AI 배경 복원 + 팝아트/선명한 한글 (모든 영역 AI 복원)</option>
-                  <option value="all_ai_styled">전체 AI 특수폰트 직접 식질 (모든 영역 AI가 폰트까지 생성)</option>
-                </select>
-                <small>말풍선은 빠른 캔버스로 처리하고, 그림 위 글자만 1:1 정사각형 비율 보정으로 AI 처리합니다. 한글 정확도는 ‘AI 배경 복원’, 표지 특수폰트 질감은 ‘AI 특수폰트 직접 식질’을 선택하세요.</small>
-              </div>
-              <div>
-                <label for="imageEditProvider">AI 크롭 편집 전용 API 공급자</label>
-                <select id="imageEditProvider">
-                  <option value="auto">자동 선택 (저장된 Gemini · OpenAI 키 사용)</option>
-                  <option value="gemini_api">Google Gemini API (Nano Banana · 추천)</option>
-                  <option value="openai_api">OpenAI API (gpt-image-1 계열)</option>
-                </select>
-                <small>API 키는 ‘연결 · 공급자’ 탭 또는 아래 빠른 저장에 등록된 키를 사용합니다.</small>
-              </div>
-            </div>
-
-            <div class="pair field">
-              <div>
-                <label for="imageEditModelPreset">이미지 편집 모델 선택</label>
-                <select id="imageEditModelPreset"></select>
-                <small>실시간 모델 목록에서 불러오거나 추천 편집 모델을 고르세요.</small>
-              </div>
-              <div>
-                <label for="imageEditModel">이미지 편집 전용 모델 ID</label>
-                <input id="imageEditModel" type="text" placeholder="비워두면 활성 이미지 편집 모델 자동 선택">
-                <small>비워두면 현재 API에서 활성화된 이미지 편집 모델을 자동으로 선택합니다.</small>
-              </div>
+            <div class="note-box field">
+              <small><strong>비용 안전 모드 적용:</strong> 모든 이미지 식질은 기기 내 <strong>로컬 캔버스 엔진</strong>(말풍선 자동 복원 + 표지 세로쓰기·팝아트 스타일)으로만 렌더링되며, 고비용 유료 AI 이미지 생성 API를 호출하지 않습니다.</small>
             </div>
 
             <div class="subpanel field">

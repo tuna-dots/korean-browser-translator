@@ -401,34 +401,60 @@ function inpaintComplexBox(ctx,originalCtx,box,canvasW,canvasH,softArtwork=false
 
   const largeArtBox=(box.w*box.h)>(canvasW*canvasH*0.032);
   if(harshEdge||noisyBorder||softArtwork||largeArtBox){
-    // On busy/high-contrast/large cover art (when AI crop was skipped or refused), NEVER paint a giant sharp-cornered rectangle slab!
-    const featherX=Math.max(10,Math.min(40,box.w*0.26));
-    const featherY=Math.max(10,Math.min(40,box.h*0.26));
+    // Pure-canvas cover/artwork cleanup: sample perimeter background colors and blend inside a soft super-ellipse mask
+    // so there are ZERO hard rectangular slab corners while original Japanese lettering is softly veiled behind new pop-art Korean text.
+    const collectRing=(y)=>{
+      const rs=[],gs=[],bs=[];
+      for(let x=rx1;x<rx2;x+=Math.max(1,Math.floor(box.w/20))){
+        const c=samplePx(x,y,true);
+        const lum=luma(c);
+        // Skip pure black outline tips when sampling surrounding cover tones
+        if(lum<30)continue;
+        rs.push(c[0]);gs.push(c[1]);bs.push(c[2]);
+      }
+      return rs.length?[median(rs),median(gs),median(bs)]:null;
+    };
+    const collectSide=(x)=>{
+      const rs=[],gs=[],bs=[];
+      for(let y=ry1;y<ry2;y+=Math.max(1,Math.floor(box.h/20))){
+        const c=samplePx(x,y,false);
+        if(luma(c)<30)continue;
+        rs.push(c[0]);gs.push(c[1]);bs.push(c[2]);
+      }
+      return rs.length?[median(rs),median(gs),median(bs)]:null;
+    };
+    const fallbackC=[220,210,210];
+    const tC=collectRing(Math.max(0,ry1-2))??fallbackC;
+    const bC=collectRing(Math.min(sh-1,ry2+1))??tC;
+    const lC=collectSide(Math.max(0,rx1-2))??tC;
+    const rC=collectSide(Math.min(sw-1,rx2+1))??lC;
+    const cx=(rx1+rx2)/2,cy=(ry1+ry2)/2;
+    const radX=Math.max(6,box.w*0.54),radY=Math.max(6,box.h*0.54);
     for(let y=0;y<sh;y++){
       for(let x=0;x<sw;x++){
         const idx=(y*sw+x)*4;
-        if(x<rx1||x>=rx2||y<ry1||y>=ry2){o[idx+3]=0;continue;}
-        const edgeX=Math.min(x-rx1+1,rx2-x)/featherX;
-        const edgeY=Math.min(y-ry1+1,ry2-y)/featherY;
-        const edgeFade=Math.min(1,edgeX,edgeY);
-        const smoothFade=edgeFade*edgeFade*(3-2*edgeFade);
-        const rs=[],gs=[],bs=[];
-        for(let dy=-6;dy<=6;dy+=3){
-          for(let dx=-6;dx<=6;dx+=3){
-            const cx=Math.max(0,Math.min(sw-1,x+dx)),cy=Math.max(0,Math.min(sh-1,y+dy));
-            const ni=(cy*sw+cx)*4;
-            rs.push(d[ni]);gs.push(d[ni+1]);bs.push(d[ni+2]);
-          }
-        }
-        o[idx]=median(rs);o[idx+1]=median(gs);o[idx+2]=median(bs);
-        o[idx+3]=Math.round(smoothFade*190);
+        const nx=Math.abs((x-cx)/radX);
+        const ny=Math.abs((y-cy)/radY);
+        const superDist=Math.pow(Math.pow(nx,2.6)+Math.pow(ny,2.6),1/2.6);
+        if(superDist>=1.0){o[idx+3]=0;continue;}
+        const u=Math.max(0,Math.min(1,(x-rx1)/Math.max(1,box.w-1)));
+        const v=Math.max(0,Math.min(1,(y-ry1)/Math.max(1,box.h-1)));
+        const wt=1/(v+0.25),wb=1/(1-v+0.25),wl=1/(u+0.25),wr=1/(1-u+0.25);
+        const wSum=wt+wb+wl+wr;
+        const bgR=(tC[0]*wt+bC[0]*wb+lC[0]*wl+rC[0]*wr)/wSum;
+        const bgG=(tC[1]*wt+bC[1]*wb+lC[1]*wl+rC[1]*wr)/wSum;
+        const bgB=(tC[2]*wt+bC[2]*wb+lC[2]*wl+rC[2]*wr)/wSum;
+        const fade=superDist<=0.58?1:Math.max(0,1-(superDist-0.58)/0.42);
+        const smooth=fade*fade*(3-2*fade);
+        o[idx]=Math.round(bgR);o[idx+1]=Math.round(bgG);o[idx+2]=Math.round(bgB);
+        o[idx+3]=Math.round(smooth*232);
       }
     }
     const tmp=ctx.canvas.ownerDocument.createElement('canvas');
     tmp.width=sw;tmp.height=sh;
     tmp.getContext('2d').putImageData(out,0,0);
     ctx.save();
-    ctx.filter='blur(3.5px)';
+    ctx.filter='blur(6px)';
     ctx.drawImage(tmp,sx,sy);
     ctx.restore();
     return;

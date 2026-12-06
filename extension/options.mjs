@@ -24,60 +24,11 @@ const examples = {
   faithful: '이번 방송은 정말 멋졌어요. 다음 방송이 무척 기다려져요!',
   community: '이번 방송 ㄹㅇ 좋았다. 다음 방송 벌써 기다려짐!',
 };
-const IMAGE_EDIT_PRESETS = {
-  gemini_api: [
-    ['', '자동 (활성 이미지 편집 모델 자동 선택)'],
-    ['gemini-3.1-flash-image-preview', 'gemini-3.1-flash-image-preview (Nano Banana · 권장)'],
-    ['gemini-3-pro-image-preview', 'gemini-3-pro-image-preview (고화질)'],
-    ['gemini-3.1-flash-lite-image', 'gemini-3.1-flash-lite-image (빠름)'],
-  ],
-  openai_api: [
-    ['', '자동 (gpt-image-1 자동 선택)'],
-    ['gpt-image-1', 'gpt-image-1 (권장)'],
-    ['gpt-image-1-mini', 'gpt-image-1-mini (빠름 · 저렴)'],
-    ['gpt-image-1.5', 'gpt-image-1.5 (고품질)'],
-  ],
-  auto: [
-    ['', '자동 (저장된 Gemini · OpenAI 활성 편집 모델)'],
-    ['gemini-3.1-flash-image-preview', 'Gemini · gemini-3.1-flash-image-preview'],
-    ['gemini-3-pro-image-preview', 'Gemini · gemini-3-pro-image-preview'],
-    ['gpt-image-1', 'OpenAI · gpt-image-1'],
-    ['gpt-image-1-mini', 'OpenAI · gpt-image-1-mini'],
-  ],
-};
-let liveImageEditModels = {};
-
 function updateImageEditUI() {
-  const providerEl = $('imageEditProvider');
-  const presetEl = $('imageEditModelPreset');
-  const modelEl = $('imageEditModel');
   const badgeEl = $('image-edit-key-badge');
-  if (!providerEl || !presetEl || !modelEl) return;
-  const prov = providerEl.value || 'auto';
-  const liveList = liveImageEditModels[prov];
-  const presets = liveList?.length
-    ? [['', '자동 (활성 이미지 편집 모델 자동 선택)'], ...liveList.map(m => [m.slug, `${m.display_name}${m.display_name !== m.slug ? ` · ${m.slug}` : ''}`])]
-    : (IMAGE_EDIT_PRESETS[prov] ?? IMAGE_EDIT_PRESETS.auto);
-  const currentModel = modelEl.value.trim();
-  presetEl.replaceChildren(...presets.map(([val, label]) => new Option(label, val)));
-  if (presets.some(([val]) => val === currentModel)) presetEl.value = currentModel;
-  else presetEl.value = '';
-  if (badgeEl) {
-    const pKeys = status?.providerKeys ?? {};
-    const hasOpenAI = Boolean(pKeys.openai_api?.configured);
-    const hasGemini = Boolean(pKeys.gemini_api?.configured);
-    if (prov === 'openai_api') {
-      badgeEl.textContent = hasOpenAI ? 'OpenAI 키 준비됨' : 'OpenAI 키 미등록';
-      badgeEl.dataset.state = hasOpenAI ? 'running' : 'paused';
-    } else if (prov === 'gemini_api') {
-      badgeEl.textContent = hasGemini ? 'Gemini 키 준비됨' : 'Gemini 키 미등록';
-      badgeEl.dataset.state = hasGemini ? 'running' : 'paused';
-    } else {
-      const ready = [hasGemini ? 'Gemini' : '', hasOpenAI ? 'OpenAI' : ''].filter(Boolean);
-      badgeEl.textContent = ready.length ? `${ready.join(' · ')} 키 준비됨` : 'OpenAI/Gemini 키 미등록';
-      badgeEl.dataset.state = ready.length ? 'running' : 'paused';
-    }
-  }
+  if (!badgeEl) return;
+  badgeEl.textContent = '로컬 캔버스 식질 (추가 비용 0원)';
+  badgeEl.dataset.state = 'running';
 }
 
 async function loadImageModels(refresh = false) {
@@ -87,7 +38,7 @@ async function loadImageModels(refresh = false) {
   const resolvedVisionProv = imgProv === 'same' ? ($('provider')?.value || status?.settings?.provider || 'chatgpt_oauth') : imgProv;
   if (visionSelect) {
     try {
-      const { models } = await host('models', { provider: resolvedVisionProv, refresh, includeImageModels: true });
+      const { models } = await host('models', { provider: resolvedVisionProv, refresh, includeImageModels: false });
       const visionList = (models ?? []).filter(m => m.slug && !/(?:image|nano-banana|tts|audio|live|embedding)/i.test(m.slug));
       visionSelect.replaceChildren(new Option('자동 (활성 최신 모델 자동 선택)', ''));
       for (const m of visionList) {
@@ -97,31 +48,10 @@ async function loadImageModels(refresh = false) {
       if (cur && visionList.some(m => m.slug === cur)) visionSelect.value = cur;
       else visionSelect.value = '';
       if (visionNote) visionNote.textContent = `${providerInfo(resolvedVisionProv).shortName} 활성 Vision 모델 ${visionList.length}개 확인됨`;
-      // Also cache live image-edit models if this provider supports image editing
-      if (resolvedVisionProv === 'gemini_api' || resolvedVisionProv === 'openai_api') {
-        const editList = (models ?? []).filter(m => /(?:image|nano-banana)/i.test(m.slug));
-        if (editList.length) liveImageEditModels[resolvedVisionProv] = editList;
-      }
     } catch (e) {
       if (visionNote) visionNote.textContent = e.message || '이미지 모델 목록을 불러오지 못했습니다.';
     }
   }
-  const editProv = $('imageEditProvider')?.value || 'auto';
-  const editTargets = editProv === 'auto'
-    ? ['gemini_api', 'openai_api'].filter(p => status?.providerKeys?.[p]?.configured)
-    : (status?.providerKeys?.[editProv]?.configured ? [editProv] : []);
-  const combined = [];
-  for (const p of editTargets) {
-    try {
-      const { models } = await host('models', { provider: p, refresh, includeImageModels: true });
-      const editList = (models ?? []).filter(m => /(?:image|nano-banana)/i.test(m.slug));
-      if (editList.length) {
-        liveImageEditModels[p] = editList;
-        combined.push(...editList);
-      }
-    } catch {}
-  }
-  if (editProv === 'auto' && combined.length) liveImageEditModels.auto = combined;
   updateImageEditUI();
 }
 
@@ -491,25 +421,12 @@ $('imageModelSelect')?.addEventListener('change', () => {
 });
 $('refresh-image-models')?.addEventListener('click', () => action($('refresh-image-models'), async () => {
   await loadImageModels(true);
-  feedback('이미지 인식 및 편집 모델 목록을 새로고침했습니다.');
+  feedback('이미지 인식 모델 목록을 새로고침했습니다.');
 }));
-$('imageEditProvider')?.addEventListener('change', () => {
-  updateImageEditUI();
-  setDirty(true);
-  void loadImageModels(true);
-});
-$('imageEditModelPreset')?.addEventListener('change', () => {
-  if ($('imageEditModel')) $('imageEditModel').value = $('imageEditModelPreset').value;
-  setDirty(true);
-});
-$('imageEditModel')?.addEventListener('input', () => {
-  updateImageEditUI();
-  setDirty(true);
-});
 $('reasoningEffort').addEventListener('change', () => fillReasoning($('model').value));
 
 $('save').onclick = () => action($('save'), async () => {
-  const settings = {};
+  const settings = { imageEditMode: 'canvas' };
   for (const key of keys) {
     const el = $(key);
     if (!el) continue;

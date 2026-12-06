@@ -1,6 +1,6 @@
 import {rpc} from './rpc.mjs';
 import {imageFrom,prepareImage,stitchCaptures,sliceImageTiles,mergeTileRegions,dedupeRegions,downloadImage} from './image-utils.mjs';
-import {typesetImage,planAiCropRegions} from './typesetter.mjs';
+import {typesetImage} from './typesetter.mjs';
 import {TypesetEditor,EDITOR_CSS} from './typeset-editor.mjs';
 import {languageBadge} from './language-badge.mjs';
 import {requireTarget,targetName} from '../shared/target-language.mjs';
@@ -319,42 +319,13 @@ export class ImageOverlays {
       if(result.regions?.length>1)result.regions=dedupeRegions(result.regions);
       if(!result.regions?.length){if(!batchMode)this.reportProgress({stage:'인식된 글자 없음',detail:'이미지에서 식질할 글자를 찾지 못했습니다.',percent:100,state:'done',done:true});return {ok:true,empty:true};}
       for(const region of result.regions)requireTarget(region.original,region.translation,result.targetLanguage??'ko');
-      let aiEditedCount=0,aiFailedCount=0,aiLastError='';
-      const editMode=settings.imageEditMode??'canvas';
-      const styleMode=(editMode==='hybrid_styled'||editMode==='all_ai_styled')?'styled_text':'clean_plate';
-      const aiActionLabel=styleMode==='styled_text'?'AI 특수폰트 식질':'AI 배경 복원';
-      if(['hybrid','hybrid_styled','all_ai','all_ai_styled'].includes(editMode)){
-        const crops=planAiCropRegions(this.document,image,result.regions,editMode);
-        if(crops.length){
-          let completed=0;
-          const runCrop=async crop=>{
-            this.reportProgress({stage:batchMode?`${message.batchLabel} · ${aiActionLabel} 중`:`3단계 · ${aiActionLabel} 중 (${completed+1}/${crops.length})`,detail:styleMode==='styled_text'?'1:1 비율을 유지한 채 원본 특수폰트 스타일로 식질하는 중…':'복잡한 배경 영역의 원문 글자만 지우고 배경을 복원하는 중…',percent:batchMode?Math.min(96,spanEnd):Math.min(93,82+Math.round((completed/crops.length)*11)),state:'working'});
-            try{
-              const edited=await rpc('IMAGE_EDIT_REGION',{job:message.job,dataUrl:crop.dataUrl,original:crop.region.original,translation:crop.region.translation,targetLanguage:result.targetLanguage??'ko',styleMode});
-              if(edited?.dataUrl){
-                crop.region.aiPatchImage=await imageFrom(edited.dataUrl);
-                crop.region.aiCropBox=crop.cropBox;
-                crop.region.aiPatchSubRect=crop.patchSubRect;
-                crop.region.aiPatchMode=styleMode;
-                aiEditedCount++;
-              }else{aiFailedCount++;}
-            }catch(err){aiFailedCount++;if(err?.message)aiLastError=err.message;}
-            finally{completed++;}
-          };
-          for(let i=0;i<crops.length;i+=2){
-            if(job.epoch!==this.epoch||!job.image.isConnected)return;
-            await Promise.all(crops.slice(i,i+2).map(runCrop));
-          }
-        }
-      }
       this.reportProgress({stage:batchMode?`${message.batchLabel} · 식질 렌더링 중`:'3단계 · 식질 렌더링 중',detail:`감지된 ${result.regions.length}개 글자 영역에 선명한 ${targetName(result.targetLanguage)} 식질을 그리는 중입니다…`,percent:batchMode?Math.min(98,spanEnd):95,state:'working'});
       const output=typesetImage(this.document,image,result.regions).toDataURL('image/png');
       const minSize=Math.min(...result.regions.map(r=>r.renderedFontSize||16));
       const denseText=(result.translation?.length??0)>=240&&minSize<=15;
       this.attach(job.image,job.src,image,result,output,job.viewportOverlay===true,denseText);
       if(!batchMode){
-        const aiNote=aiEditedCount?` (${aiActionLabel} ${aiEditedCount}개 적용${aiFailedCount?`, ${aiFailedCount}개 기본 대체`:''})`:(aiFailedCount?` (${aiActionLabel} ${aiFailedCount}개 기본 대체${aiLastError?`: ${aiLastError}`:''})`:'');
-        const hint=denseText?`글자가 많은 이미지입니다. 툴바의 '텍스트 보기'를 누르면 크고 선명한 글씨로 읽고 복사할 수 있습니다.`:`이미지 위에 ${targetName(result.targetLanguage)} 식질을 적용했습니다.${aiNote}`;
+        const hint=denseText?`글자가 많은 이미지입니다. 툴바의 '텍스트 보기'를 누르면 크고 선명한 글씨로 읽고 복사할 수 있습니다.`:`이미지 위에 ${targetName(result.targetLanguage)} 식질을 적용했습니다.`;
         this.reportProgress({stage:'이미지 식질 완료',detail:hint,percent:100,state:'done',done:true});
       }
       return {ok:true,translated:true};

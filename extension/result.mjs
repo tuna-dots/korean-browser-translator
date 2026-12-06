@@ -2,7 +2,6 @@ import{rpc}from './rpc.mjs';
 import{languageBadge}from './language-badge.mjs';
 import{imageFrom,prepareImage,sliceImageTiles,mergeTileRegions,dedupeRegions}from './image-utils.mjs';
 import{TypesetEditor,EDITOR_CSS}from './typeset-editor.mjs';
-import{planAiCropRegions}from './typesetter.mjs';
 import{requireTarget,targetName}from '../shared/target-language.mjs';
 export {prepareImage} from './image-utils.mjs';
 const $=id=>document.getElementById(id);let dataUrl='';let sourceImage=null;
@@ -42,24 +41,6 @@ async function translateImage(retryToken){if(!dataUrl||$('translate').disabled)r
     result=mergeTileRegions(tileResults,img.naturalWidth||img.width,img.naturalHeight||img.height);
   }
   if(result.regions?.length>1)result.regions=dedupeRegions(result.regions);
-  const editMode=settings.settings?.imageEditMode??'canvas';
-  const styleMode=(editMode==='hybrid_styled'||editMode==='all_ai_styled')?'styled_text':'clean_plate';
-  if($('typeset').checked&&result.regions?.length&&['hybrid','hybrid_styled','all_ai','all_ai_styled'].includes(editMode)){
-    const crops=planAiCropRegions(document,img,result.regions,editMode);
-    if(crops.length){
-      let done=0;
-      for(let i=0;i<crops.length;i+=2){
-        await Promise.all(crops.slice(i,i+2).map(async crop=>{
-          startResultTicker(`${styleMode==='styled_text'?'AI 특수폰트 식질':'AI 배경 복원'} 중… (${done+1}/${crops.length})`);
-          try{
-            const edited=await rpc('RESULT_IMAGE_EDIT',{dataUrl:crop.dataUrl,original:crop.region.original,translation:crop.region.translation,targetLanguage:result.targetLanguage??'ko',styleMode});
-            if(edited?.dataUrl){crop.region.aiPatchImage=await imageFrom(edited.dataUrl);crop.region.aiCropBox=crop.cropBox;crop.region.aiPatchSubRect=crop.patchSubRect;crop.region.aiPatchMode=styleMode;}
-          }catch{}
-          finally{done++;}
-        }));
-      }
-    }
-  }
   stopResultTicker();
   await show(result);
   feedback($('typeset').checked?'이미지 번역·식질을 완료했습니다. 아래에서 보정하고 PNG로 저장할 수 있습니다.':'이미지 번역을 완료했습니다.');

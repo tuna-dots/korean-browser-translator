@@ -23,7 +23,8 @@ chrome.runtime.onMessage?.addListener((message,sender)=>{
 });
 async function translateImage(retryToken){if(!dataUrl||$('translate').disabled)return;const original=dataUrl;$('translate').disabled=true;$('translate').classList.add('busy');resultStartAt=Date.now();startResultTicker('이미지 준비 및 번역 요청 중…');try{
   const img=sourceImage??await imageFrom(dataUrl);
-  const tiles=retryToken||!$('typeset').checked?[{x:0,y:0,w:img.naturalWidth||img.width,h:img.naturalHeight||img.height,dataUrl}]:sliceImageTiles(img,{enabled:settings.settings?.imageTiling!==false,quality:settings.settings?.imageQuality??'balanced',document});
+  const useRuler=$('typeset').checked&&$('mode').value!=='ocr';
+  const tiles=retryToken||!$('typeset').checked?[{x:0,y:0,w:img.naturalWidth||img.width,h:img.naturalHeight||img.height,dataUrl:useRuler?prepareImage(img,null,null,document,{quality:settings.settings?.imageQuality??'balanced',ruler:true}):dataUrl}]:sliceImageTiles(img,{enabled:settings.settings?.imageTiling!==false,quality:settings.settings?.imageQuality??'balanced',ruler:useRuler,document});
   let result;
   if(tiles.length===1){
     const streamId=crypto.randomUUID();activeResultStreamId=streamId;

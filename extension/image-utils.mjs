@@ -13,6 +13,44 @@ function encodeCanvas(canvas, quality = 0.86) {
   return result;
 }
 
+function wrapWithCoordinateRuler(innerCanvas, document = globalThis.document) {
+  const pad = 34;
+  const w = innerCanvas.width, h = innerCanvas.height;
+  const out = document.createElement('canvas');
+  out.width = w + pad * 2;
+  out.height = h + pad * 2;
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.drawImage(innerCanvas, pad, pad);
+  // Crisp inner image border
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(pad - 0.75, pad - 0.75, w + 1.5, h + 1.5);
+  // Draw 0..1000 coordinate ticks & labels on all 4 ruler borders (0..1000 = exact inner image).
+  ctx.fillStyle = '#f8fafc';
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1;
+  ctx.font = 'bold 10px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let v = 0; v <= 1000; v += 100) {
+    const x = pad + (v / 1000) * w;
+    const y = pad + (v / 1000) * h;
+    // Top & bottom X ticks
+    ctx.beginPath(); ctx.moveTo(x, pad - 7); ctx.lineTo(x, pad); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x, pad + h); ctx.lineTo(x, pad + h + 7); ctx.stroke();
+    ctx.fillText(String(v), x, pad / 2 - 2);
+    ctx.fillText(String(v), x, pad + h + pad / 2 + 2);
+    // Left & right Y ticks
+    ctx.beginPath(); ctx.moveTo(pad - 7, y); ctx.lineTo(pad, y); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(pad + w, y); ctx.lineTo(pad + w + 7, y); ctx.stroke();
+    ctx.fillText(String(v), pad / 2 - 2, y);
+    ctx.fillText(String(v), pad + w + pad / 2 + 2, y);
+  }
+  return out;
+}
+
 export function prepareImage(image, rect = null, viewport = null, document = globalThis.document, options = {}) {
   const profile = QUALITY_PROFILES[options.quality] ?? QUALITY_PROFILES.balanced;
   const maxDim = options.maxDim ?? profile.maxDim;
@@ -32,7 +70,8 @@ export function prepareImage(image, rect = null, viewport = null, document = glo
   ctx.fillStyle = 'white';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(image, x, y, width, height, 0, 0, canvas.width, canvas.height);
-  return encodeCanvas(canvas, jpegQuality);
+  const target = options.ruler ? wrapWithCoordinateRuler(canvas, document) : canvas;
+  return encodeCanvas(target, jpegQuality);
 }
 
 export async function stitchCaptures(captures, fullWidth, fullHeight, document = globalThis.document) {
@@ -75,7 +114,7 @@ export async function stitchCaptures(captures, fullWidth, fullHeight, document =
   return canvas;
 }
 
-export function sliceImageTiles(image, { enabled = true, quality = 'balanced', document = globalThis.document } = {}) {
+export function sliceImageTiles(image, { enabled = true, quality = 'balanced', ruler = false, document = globalThis.document } = {}) {
   const profile = QUALITY_PROFILES[quality] ?? QUALITY_PROFILES.balanced;
   const width = image.naturalWidth || image.width;
   const height = image.naturalHeight || image.height;
@@ -84,7 +123,7 @@ export function sliceImageTiles(image, { enabled = true, quality = 'balanced', d
   if (!shouldTile) {
     return [{
       x: 0, y: 0, w: width, h: height,
-      dataUrl: prepareImage(image, null, null, document, { quality }),
+      dataUrl: prepareImage(image, null, null, document, { quality, ruler }),
     }];
   }
   const maxTiles = 8;
@@ -102,7 +141,8 @@ export function sliceImageTiles(image, { enabled = true, quality = 'balanced', d
     ctx.fillStyle = 'white';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(image, 0, y, width, h, 0, 0, canvas.width, canvas.height);
-    tiles.push({ x: 0, y, w: width, h, dataUrl: encodeCanvas(canvas, profile.jpegQuality) });
+    const target = ruler ? wrapWithCoordinateRuler(canvas, document) : canvas;
+    tiles.push({ x: 0, y, w: width, h, dataUrl: encodeCanvas(target, profile.jpegQuality) });
     if (y + h >= height) break;
   }
   return tiles;

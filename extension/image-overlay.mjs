@@ -286,7 +286,8 @@ export class ImageOverlays {
         throw new Error('원본 이미지를 불러오지 못했습니다.');
       }
       const {w:imgW,h:imgH}=mediaSize(image);
-      const tiles=retryToken?[{x:0,y:0,w:imgW,h:imgH,dataUrl:message.dataUrl??prepareImage(image,null,null,this.document,{quality:settings.imageQuality})}]:sliceImageTiles(image,{enabled:settings.imageTiling!==false,quality:settings.imageQuality,document:this.document});
+      const useRuler=settings.imageMode!=='ocr';
+      const tiles=retryToken?[{x:0,y:0,w:imgW,h:imgH,dataUrl:message.dataUrl??prepareImage(image,null,null,this.document,{quality:settings.imageQuality,ruler:useRuler})}]:sliceImageTiles(image,{enabled:settings.imageTiling!==false,quality:settings.imageQuality,ruler:useRuler,document:this.document});
       let result;
       if(tiles.length===1){
         const streamId=crypto.randomUUID();

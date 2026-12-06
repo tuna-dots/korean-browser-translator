@@ -129,23 +129,30 @@ function findDominantColor(pixels){
 
 function colorsAt(context,box,width,height){
   const {x,y,w,h}=box;
-  const sx=Math.max(0,x-4),sy=Math.max(0,y-4);
-  const sw=Math.max(1,Math.min(width-sx,w+8)),sh=Math.max(1,Math.min(height-sy,h+8));
+  const sx=Math.max(0,x),sy=Math.max(0,y);
+  const sw=Math.max(1,Math.min(width-sx,w)),sh=Math.max(1,Math.min(height-sy,h));
   const sample=context.getImageData(sx,sy,sw,sh);
-  const borderPixels=[],light=[],dark=[];
-  for(let yy=0;yy<sample.height;yy++)for(let xx=0;xx<sample.width;xx++){
-    const i=(yy*sample.width+xx)*4;const color=[sample.data[i],sample.data[i+1],sample.data[i+2]];
-    if(xx<3||yy<3||xx>=sample.width-3||yy>=sample.height-3){
-      borderPixels.push(color);
-    }else if((xx+yy)%2===0)(luma(color)>128?light:dark).push(color);
+  // Sample inside an inner ellipse so rectangular box corners outside oval speech bubbles never pollute background color.
+  const cx=(sw-1)/2,cy=(sh-1)/2;
+  const rx=Math.max(2,sw*0.42),ry=Math.max(2,sh*0.42);
+  const bgCandidates=[],light=[],dark=[];
+  const stride=sw*sh>40000?2:1;
+  for(let yy=0;yy<sh;yy+=stride)for(let xx=0;xx<sw;xx+=stride){
+    const dx=(xx-cx)/rx,dy=(yy-cy)/ry;
+    if(dx*dx+dy*dy>1.0)continue;
+    const i=(yy*sw+xx)*4;const color=[sample.data[i],sample.data[i+1],sample.data[i+2]];
+    bgCandidates.push(color);
+    (luma(color)>128?light:dark).push(color);
   }
-  const dominant=findDominantColor(borderPixels);
+  const dominant=findDominantColor(bgCandidates.length?bgCandidates:[[255,255,255]]);
   const background=dominant.color;
   const bgLuma=luma(background);
-  // Solid speech bubbles keep >=56% of border pixels on one dominant tone even when lettering grazes the box edge.
-  const complex=dominant.ratio<0.56;
+  // Inside a solid speech bubble, >=54% of inner-ellipse pixels share one dominant flat tone (rest is lettering strokes).
+  const complex=dominant.ratio<0.54;
   const opposite=bgLuma>128?dark:light;
-  let foreground=opposite.length?Array.from({length:3},(_,c)=>median(opposite.map(pixel=>pixel[c]))):(bgLuma>128?[18,22,28]:[250,252,255]);
+  let foreground=complex
+    ?(bgLuma>160?[18,22,28]:[252,253,255])
+    :(opposite.length?Array.from({length:3},(_,c)=>median(opposite.map(pixel=>pixel[c]))):(bgLuma>128?[18,22,28]:[250,252,255]));
   // Ensure strong contrast between foreground and background.
   if(Math.abs(luma(foreground)-bgLuma)<85){
     foreground=bgLuma>135?[18,22,28]:[252,253,255];
@@ -178,28 +185,45 @@ function detectBubbleInterior(originalCtx,box,bgRgb,canvasW,canvasH){
     }
   }
 
-  // Seed flood-fill from background pixels inside the AI text box.
+  // Seed flood-fill from background pixels strictly inside the inner ellipse of the AI text box
+  // so outer box corners sticking past oval bubble outlines never seed outside the bubble.
   const bx1=Math.max(0,Math.floor((box.x-wx)/step));
   const by1=Math.max(0,Math.floor((box.y-wy)/step));
   const bx2=Math.min(gw-1,Math.ceil((box.x+box.w-wx)/step));
   const by2=Math.min(gh-1,Math.ceil((box.y+box.h-wy)/step));
+  const ecx=(bx1+bx2)/2,ecy=(by1+by2)/2;
+  const erx=Math.max(2,(bx2-bx1)*0.38),ery=Math.max(2,(by2-by1)*0.38);
   const visited=new Uint8Array(gw*gh);
   const queue=new Int32Array(gw*gh);
   let head=0,tail=0;
   for(let gy=by1;gy<=by2;gy++){
     for(let gx=bx1;gx<=bx2;gx++){
+      const dx=(gx-ecx)/erx,dy=(gy-ecy)/ery;
+      if(dx*dx+dy*dy>1.0)continue;
       const pos=gy*gw+gx;
       if(isBg[pos]&&!visited[pos]){visited[pos]=1;queue[tail++]=pos;}
     }
   }
+  if(!tail){
+    for(let gy=by1;gy<=by2;gy++){
+      for(let gx=bx1;gx<=bx2;gx++){
+        const pos=gy*gw+gx;
+        if(isBg[pos]&&!visited[pos]){visited[pos]=1;queue[tail++]=pos;}
+      }
+    }
+  }
   if(!tail)return null;
 
-  let touchesBoundary=0;
+  let internalLeak=0,topLeak=0,botLeak=0,leftLeak=0,rightLeak=0;
+  const edgeLeft=wx===0,edgeTop=wy===0,edgeRight=wx2>=canvasW,edgeBot=wy2>=canvasH;
   let minX=gw,maxX=0,minY=gh,maxY=0;
   while(head<tail){
     const pos=queue[head++];
     const gx=pos%gw,gy=(pos-gx)/gw;
-    if(gx===0||gy===0||gx===gw-1||gy===gh-1)touchesBoundary++;
+    if(gx===0&&!edgeLeft){leftLeak++;internalLeak++;}
+    if(gx===gw-1&&!edgeRight){rightLeak++;internalLeak++;}
+    if(gy===0&&!edgeTop){topLeak++;internalLeak++;}
+    if(gy===gh-1&&!edgeBot){botLeak++;internalLeak++;}
     if(gx<minX)minX=gx;if(gx>maxX)maxX=gx;
     if(gy<minY)minY=gy;if(gy>maxY)maxY=gy;
     if(gx>0){const n=pos-1;if(isBg[n]&&!visited[n]){visited[n]=1;queue[tail++]=n;}}
@@ -208,9 +232,10 @@ function detectBubbleInterior(originalCtx,box,bgRgb,canvasW,canvasH){
     if(gy+1<gh){const n=pos+gw;if(isBg[n]&&!visited[n]){visited[n]=1;queue[tail++]=n;}}
   }
 
-  // If the flood-fill leaks heavily out of the search window, this is an open background, not a closed bubble.
+  // Open backgrounds leak across 3+ internal sides; page-edge or margin-open speech bubbles stay bounded on 2+ sides.
   const perimeter=2*(gw+gh);
-  if(touchesBoundary>perimeter*0.18)return null;
+  const leakedSides=(topLeak>gw*0.24?1:0)+(botLeak>gw*0.24?1:0)+(leftLeak>gh*0.24?1:0)+(rightLeak>gh*0.24?1:0);
+  if(leakedSides>=3||internalLeak>perimeter*0.38)return null;
 
   // Fill interior holes (the original Japanese lettering & furigana strokes surrounded by bubble background!)
   // Any non-visited pixel that cannot reach the outer window border is inside the bubble.
@@ -231,16 +256,31 @@ function detectBubbleInterior(originalCtx,box,bgRgb,canvasW,canvasH){
     if(gy+1<gh)pushOutside(gx,gy+1);
   }
 
-  // Bubble interior mask = pixels NOT reachable from outside, shrunk slightly from outer edge to protect black bubble borders.
+  // Bubble interior mask = pixels NOT reachable from outside, shrunk slightly from dark borders to protect bubble outlines.
   const interior=new Uint8Array(gw*gh);
-  for(let i=0;i<gw*gh;i++)if(!outside[i])interior[i]=1;
+  // If a bubble leaked slightly into a white page margin on 1-2 sides, clamp the mask to a reasonable box around rawBox.
+  const clampPadX=Math.max(12,Math.round(box.w*0.25/step));
+  const clampPadY=Math.max(10,Math.round(box.h*0.2/step));
+  for(let gy=0;gy<gh;gy++){
+    for(let gx=0;gx<gw;gx++){
+      const i=gy*gw+gx;
+      if(outside[i])continue;
+      if(leakedSides>0&&(gx<bx1-clampPadX||gx>bx2+clampPadX||gy<by1-clampPadY||gy>by2+clampPadY))continue;
+      interior[i]=1;
+    }
+  }
 
-  // Erode 1 grid cell from outside so we never eat into the drawn bubble outline.
+  // Erode 1 grid cell from non-image-edge boundaries so we never eat into drawn black bubble outlines.
   const safeMask=new Uint8Array(gw*gh);
-  for(let gy=1;gy<gh-1;gy++){
-    for(let gx=1;gx<gw-1;gx++){
+  for(let gy=0;gy<gh;gy++){
+    for(let gx=0;gx<gw;gx++){
       const p=gy*gw+gx;
-      if(interior[p]&&interior[p-1]&&interior[p+1]&&interior[p-gw]&&interior[p+gw])safeMask[p]=1;
+      if(!interior[p])continue;
+      const okL=gx===0?edgeLeft:interior[p-1]===1;
+      const okR=gx===gw-1?edgeRight:interior[p+1]===1;
+      const okT=gy===0?edgeTop:interior[p-gw]===1;
+      const okB=gy===gh-1?edgeBot:interior[p+gw]===1;
+      if(okL&&okR&&okT&&okB)safeMask[p]=1;
     }
   }
 
@@ -305,7 +345,7 @@ function paintBubbleMask(ctx,bubble,fillColor){
 }
 
 function inpaintComplexBox(ctx,originalCtx,box,canvasW,canvasH){
-  // Smoothly interpolate border pixels across the box with a 100% opaque core and feathered outer rim.
+  // Smoothly interpolate border pixels across gradients, or apply soft localized cleanup when straddling harsh artwork edges.
   const pad=Math.max(5,Math.min(10,Math.round(Math.min(box.w,box.h)*0.08)));
   const sx=Math.max(0,box.x-pad),sy=Math.max(0,box.y-pad);
   const sw=Math.min(canvasW-sx,box.w+pad*2),sh=Math.min(canvasH-sy,box.h+pad*2);
@@ -326,6 +366,52 @@ function inpaintComplexBox(ctx,originalCtx,box,canvasW,canvasH){
     }
     return [median(rs),median(gs),median(bs)];
   };
+
+  // Detect extreme luminance jump across opposite box edges (e.g. white bubble next to black character cloak),
+  // while keeping smooth colorful gradients (like cyan-to-pink anime posters) on full gradient inpainting.
+  const topMid=samplePx((rx1+rx2)/2,Math.max(0,ry1-2),true);
+  const botMid=samplePx((rx1+rx2)/2,Math.min(sh-1,ry2+1),true);
+  const leftMid=samplePx(Math.max(0,rx1-2),(ry1+ry2)/2,false);
+  const rightMid=samplePx(Math.min(sw-1,rx2+1),(ry1+ry2)/2,false);
+  const harshEdge=Math.max(Math.abs(luma(topMid)-luma(botMid)),Math.abs(luma(leftMid)-luma(rightMid)))>115;
+
+  if(harshEdge){
+    // Softly attenuate high-contrast lettering without painting an ugly blurred barcode across character art.
+    for(let y=0;y<sh;y++){
+      for(let x=0;x<sw;x++){
+        const idx=(y*sw+x)*4;
+        if(x<rx1||x>=rx2||y<ry1||y>=ry2){o[idx+3]=0;continue;}
+        const px=[d[idx],d[idx+1],d[idx+2]];
+        const yLuma=luma(px);
+        const sat=Math.max(px[0],px[1],px[2])-Math.min(px[0],px[1],px[2]);
+        // Only softly clean near-black/near-white lettering strokes with surrounding local median.
+        if((yLuma<65||yLuma>235)&&sat<32){
+          const rs=[],gs=[],bs=[];
+          for(let dy=-4;dy<=4;dy+=2){
+            for(let dx=-4;dx<=4;dx+=2){
+              const cx=Math.max(0,Math.min(sw-1,x+dx)),cy=Math.max(0,Math.min(sh-1,y+dy));
+              const ni=(cy*sw+cx)*4;
+              const nl=luma([d[ni],d[ni+1],d[ni+2]]);
+              if(Math.abs(nl-yLuma)>40){rs.push(d[ni]);gs.push(d[ni+1]);bs.push(d[ni+2]);}
+            }
+          }
+          if(rs.length>=3){
+            o[idx]=median(rs);o[idx+1]=median(gs);o[idx+2]=median(bs);o[idx+3]=215;
+            continue;
+          }
+        }
+        o[idx+3]=0;
+      }
+    }
+    const tmp=ctx.canvas.ownerDocument.createElement('canvas');
+    tmp.width=sw;tmp.height=sh;
+    tmp.getContext('2d').putImageData(out,0,0);
+    ctx.save();
+    ctx.filter='blur(0.8px)';
+    ctx.drawImage(tmp,sx,sy);
+    ctx.restore();
+    return;
+  }
 
   for(let y=0;y<sh;y++){
     for(let x=0;x<sw;x++){
@@ -424,15 +510,21 @@ export function typesetImage(document,image,regions,{guides=false,selected=-1}={
     const colors=info?.colors;
     const baseBox=info?.textBox??pixelBox(region,canvas.width,canvas.height);
     const box={...baseBox};
-    const padX=Math.min(8,Math.max(3,Math.round(box.w*0.05)));
-    const padY=Math.min(6,Math.max(2,Math.round(box.h*0.04)));
+    const isBubble=info?.isBubble===true;
+    const padX=isBubble?Math.min(12,Math.max(5,Math.round(box.w*0.09))):Math.min(8,Math.max(3,Math.round(box.w*0.05)));
+    const padY=isBubble?Math.min(10,Math.max(4,Math.round(box.h*0.08))):Math.min(6,Math.max(2,Math.round(box.h*0.04)));
     const availW=Math.max(12,box.w-padX*2);
     const availH=Math.max(12,box.h-padY*2);
-    const isDenseProse=!info?.isBubble&&!colors?.complex&&region.translation.length>=24&&(region.align==='left'||box.w>box.h*3.6);
+    const isDenseProse=!isBubble&&!colors?.complex&&region.translation.length>=24&&(region.align==='left'||box.w>box.h*3.6);
     const minFont=(isDenseProse&&!region.fontSize)?Math.max(12,Math.min(18,Math.round(canvas.width/115))):8;
-    const autoInitial=Math.min(Math.max(minFont,availH*0.72),Math.max(18,canvas.width*0.055),Math.sqrt((availW*availH)/Math.max(1.5,region.translation.length*0.75))*1.18);
+    const maxCap=colors?.complex
+      ?Math.max(20,canvas.width*0.052)
+      :isBubble
+      ?(region.translation.length<8?Math.max(15,Math.min(26,canvas.width*0.032)):Math.max(13,Math.min(22,canvas.width*0.025)))
+      :Math.max(16,Math.min(28,canvas.width*0.032));
+    const autoInitial=Math.min(Math.max(minFont,availH*(isBubble?0.62:0.72)),maxCap,Math.sqrt((availW*availH)/Math.max(1.5,region.translation.length*(isBubble?0.85:0.75)))*(isBubble?1.04:1.15));
     const initial=region.fontSize||Math.max(minFont,autoInitial);
-    const weight=colors?.complex?800:(isDenseProse?600:700);
+    const weight=colors?.complex?800:(isBubble||isDenseProse?600:700);
     const {size,lines}=fitText(ctx,region.translation,availW,availH,initial,weight,minFont);
     region.renderedFontSize=size;
 

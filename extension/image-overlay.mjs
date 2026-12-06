@@ -318,7 +318,7 @@ export class ImageOverlays {
       if(job.epoch!==this.epoch||!job.image.isConnected||(isImg&&latestSrc&&job.src&&latestSrc!==job.src))return;
       if(!result.regions?.length){if(!batchMode)this.reportProgress({stage:'인식된 글자 없음',detail:'이미지에서 식질할 글자를 찾지 못했습니다.',percent:100,state:'done',done:true});return {ok:true,empty:true};}
       for(const region of result.regions)requireTarget(region.original,region.translation,result.targetLanguage??'ko');
-      let aiEditedCount=0,aiFailedCount=0;
+      let aiEditedCount=0,aiFailedCount=0,aiLastError='';
       const editMode=settings.imageEditMode??'canvas';
       if(editMode==='hybrid'||editMode==='all_ai'){
         const crops=planAiCropRegions(this.document,image,result.regions,editMode);
@@ -333,7 +333,7 @@ export class ImageOverlays {
                 crop.region.aiCropBox=crop.cropBox;
                 aiEditedCount++;
               }else{aiFailedCount++;}
-            }catch{aiFailedCount++;}
+            }catch(err){aiFailedCount++;if(err?.message)aiLastError=err.message;}
             finally{completed++;}
           };
           for(let i=0;i<crops.length;i+=2){
@@ -348,8 +348,8 @@ export class ImageOverlays {
       const denseText=(result.translation?.length??0)>=240&&minSize<=15;
       this.attach(job.image,job.src,image,result,output,job.viewportOverlay===true,denseText);
       if(!batchMode){
-        const aiNote=aiEditedCount?` (AI 크롭 편집 ${aiEditedCount}개 적용${aiFailedCount?`, ${aiFailedCount}개 기본 식질 대체`:''})`:(aiFailedCount?' (AI 편집 불가/거절 영역은 기본 식질로 대체)':'');
-        const hint=denseText?`글자가 많은 이미지입니다. 툴바의 '텍스트 보기'를 누르면 크고 선명한 글씨로 읽고 복사할 수 있습니다.`:`이미지 위에 ${targetName(result.targetLanguage)} 식질을 적용했습니다.${aiNote} 툴바의 '숨기기'로 버튼을 접을 수 있습니다.`;
+        const aiNote=aiEditedCount?` (AI 크롭 편집 ${aiEditedCount}개 적용${aiFailedCount?`, ${aiFailedCount}개 기본 대체`:''})`:(aiFailedCount?` (AI 크롭 편집 ${aiFailedCount}개 기본 대체${aiLastError?`: ${aiLastError}`:''})`:'');
+        const hint=denseText?`글자가 많은 이미지입니다. 툴바의 '텍스트 보기'를 누르면 크고 선명한 글씨로 읽고 복사할 수 있습니다.`:`이미지 위에 ${targetName(result.targetLanguage)} 식질을 적용했습니다.${aiNote}`;
         this.reportProgress({stage:'이미지 식질 완료',detail:hint,percent:100,state:'done',done:true});
       }
       return {ok:true,translated:true};

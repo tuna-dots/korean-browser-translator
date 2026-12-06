@@ -4,11 +4,18 @@ import path from 'node:path';
 import { AppError, LIMITS } from '../shared/policy.mjs';
 import { CLI_PRESETS, normalizeEndpoint } from '../shared/providers.mjs';
 import { checkedFetch, apiError } from './http.mjs';
+import { runPowerShell } from './windows.mjs';
 
 const OPENAI_BASE = 'https://api.openai.com/v1';
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const GROK_BASE = 'https://api.x.ai/v1';
 const CLAUDE_BASE = 'https://api.anthropic.com/v1';
+const GEMINI_SAFETY_SETTINGS = Object.freeze([
+  { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
+  { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
+  { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
+  { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
+]);
 
 export function providerConnectionKey(settings = {}) {
   const provider=settings.provider??'chatgpt_oauth';
@@ -114,17 +121,32 @@ async function readChatCompletionsStream(response, onDelta = () => {}, onActivit
 
 async function readGeminiStream(response, onDelta = () => {}, onActivity = () => {}) {
   const contentType = response.headers?.get?.('content-type') ?? '';
+  let refusedReason = '';
   const extract = payload => {
     const candidate = payload?.candidates?.[0];
-    if (candidate?.finishReason === 'SAFETY' || payload?.promptFeedback?.blockReason) {
-      throw new AppError('model_refused', '모델이 이 묶음의 번역을 거부했습니다. 원문을 유지하고 다른 글은 계속 번역합니다.');
+    const blockReason = payload?.promptFeedback?.blockReason;
+    const finishReason = candidate?.finishReason;
+    if (blockReason || ['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'IMAGE_SAFETY'].includes(finishReason)) {
+      refusedReason = blockReason || finishReason || 'SAFETY';
     }
-    return (candidate?.content?.parts ?? []).filter(part => typeof part?.text === 'string').map(part => part.text).join('');
+    return (candidate?.content?.parts ?? [])
+      .filter(part => typeof part?.text === 'string' && part.thought !== true)
+      .map(part => part.text)
+      .join('');
   };
+  const refusalError = () => new AppError(
+    'model_refused',
+    refusedReason
+      ? `모델이 안전 정책(${refusedReason})으로 이 이미지/문장의 번역을 거부했습니다. 다른 공급자나 로컬 LLM을 사용해 주세요.`
+      : '모델이 이 묶음의 번역을 거부했습니다. 원문을 유지하고 다른 글은 계속 번역합니다.',
+  );
   if (contentType.includes('application/json') && !contentType.includes('text/event-stream')) {
     const payload = await response.json();
     const text = extract(payload);
-    if (!text.trim()) throw new AppError('output_invalid', '번역 응답이 비어 있습니다.');
+    if (!text.trim()) {
+      if (refusedReason) throw refusalError();
+      throw new AppError('output_invalid', '번역 응답이 비어 있습니다.');
+    }
     onActivity('receiving');
     onDelta(text);
     return text;
@@ -141,7 +163,11 @@ async function readGeminiStream(response, onDelta = () => {}, onActivity = () =>
       onDelta(piece);
     }
   }, onActivity);
-  if (!text.trim() || text.length > LIMITS.output) throw new AppError('output_invalid', '번역 응답이 비어 있거나 너무 큽니다.');
+  if (!text.trim()) {
+    if (refusedReason) throw refusalError();
+    throw new AppError('output_invalid', '번역 응답이 비어 있습니다.');
+  }
+  if (text.length > LIMITS.output) throw new AppError('output_invalid', '번역 응답이 너무 큽니다.');
   return text;
 }
 
@@ -396,6 +422,7 @@ export async function requestProvider({
     const body = {
       system_instruction: { parts: [{ text: instructions }] },
       contents: [{ role: 'user', parts }],
+      safetySettings: GEMINI_SAFETY_SETTINGS,
       generationConfig: { responseMimeType: 'application/json' },
     };
     const cleanModel = String(model ?? '').trim().replace(/^models\//, '');
@@ -589,13 +616,18 @@ export async function requestImageEdit({
     if (typeof outB64 !== 'string' || !outB64.length) {
       throw new AppError('image_edit_refused', '이미지 편집 모델에서 결과 이미지를 받지 못했습니다.');
     }
-    if (outB64.length > 820000) {
+    let finalMime = 'image/jpeg', finalData = outB64;
+    if (finalData.length > 680000 && process.platform === 'win32') {
+      const compressed = await runPowerShell('compress-image.ps1', { base64: finalData, maxDim: 768, quality: 84 }, 20000).catch(() => null);
+      if (compressed?.data) { finalMime = compressed.mimeType; finalData = compressed.data; }
+    }
+    if (finalData.length > 840000) {
       throw new AppError('output_limit', '편집된 이미지 조각이 너무 커서 기본 식질로 대체합니다.');
     }
-    return { dataUrl: `data:image/jpeg;base64,${outB64}`, provider, model: resolvedModel };
+    return { dataUrl: `data:${finalMime};base64,${finalData}`, provider, model: resolvedModel };
   }
 
-  // Google Gemini native image editing (gemini-2.5-flash-image, gemini-3-pro-image-preview, etc.)
+  // Google Gemini native image editing (gemini-3.1-flash-image-preview, gemini-3-pro-image-preview, etc.)
   const url = `${GEMINI_BASE}/models/${encodeURIComponent(resolvedModel)}:generateContent`;
   const body = {
     contents: [{
@@ -605,6 +637,7 @@ export async function requestImageEdit({
         { inlineData: { mimeType, data: base64 } },
       ],
     }],
+    safetySettings: GEMINI_SAFETY_SETTINGS,
     generationConfig: {
       responseModalities: ['IMAGE', 'TEXT'],
     },
@@ -618,17 +651,22 @@ export async function requestImageEdit({
   const json = await response.json();
   const blockReason = json?.promptFeedback?.blockReason;
   const candidate = json?.candidates?.[0];
-  if (blockReason || candidate?.finishReason === 'SAFETY' || candidate?.finishReason === 'IMAGE_SAFETY') {
-    throw new AppError('image_edit_refused', '이미지 편집 모델이 안전 정책으로 이 영역의 편집을 거절했습니다.');
+  if (blockReason || ['SAFETY', 'IMAGE_SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST'].includes(candidate?.finishReason)) {
+    throw new AppError('image_edit_refused', `이미지 편집 모델이 안전 정책(${blockReason || candidate?.finishReason})으로 이 영역을 거절했습니다.`);
   }
   const parts = candidate?.content?.parts ?? [];
-  const imgPart = parts.find(p => p?.inlineData?.data || p?.inline_data?.data);
-  const outData = imgPart?.inlineData?.data ?? imgPart?.inline_data?.data;
-  const outMime = imgPart?.inlineData?.mimeType ?? imgPart?.inline_data?.mime_type ?? 'image/png';
+  const imgPart = parts.find(p => !p?.thought && (p?.inlineData?.data || p?.inline_data?.data))
+    ?? parts.find(p => p?.inlineData?.data || p?.inline_data?.data);
+  let outData = imgPart?.inlineData?.data ?? imgPart?.inline_data?.data;
+  let outMime = imgPart?.inlineData?.mimeType ?? imgPart?.inline_data?.mime_type ?? 'image/png';
   if (typeof outData !== 'string' || !outData.length) {
     throw new AppError('image_edit_refused', 'Gemini 이미지 편집 모델이 이미지를 반환하지 않았습니다.');
   }
-  if (outData.length > 820000) {
+  if (outData.length > 620000 && process.platform === 'win32') {
+    const compressed = await runPowerShell('compress-image.ps1', { base64: outData, maxDim: 768, quality: 86 }, 20000).catch(() => null);
+    if (compressed?.data) { outMime = compressed.mimeType; outData = compressed.data; }
+  }
+  if (outData.length > 840000) {
     throw new AppError('output_limit', '편집된 이미지 조각이 너무 커서 기본 식질로 대체합니다.');
   }
   return { dataUrl: `data:${outMime};base64,${outData}`, provider, model: resolvedModel };

@@ -396,43 +396,26 @@ function inpaintComplexBox(ctx,originalCtx,box,canvasW,canvasH){
   checkEdgeCol(Math.max(0,rx1-2));checkEdgeCol(Math.min(sw-1,rx2+1));
   const noisyBorder=edgeSteps>4&&(edgeJumps/edgeSteps)>0.22;
 
-  if(harshEdge||noisyBorder){
-    // Never stretch noisy/high-contrast edges into plaid barcode stripes.
-    // Instead, softly attenuate lettering strokes and lay a subtle frosted backdrop only if needed.
-    for(let y=0;y<sh;y++){
-      for(let x=0;x<sw;x++){
-        const idx=(y*sw+x)*4;
-        if(x<rx1||x>=rx2||y<ry1||y>=ry2){o[idx+3]=0;continue;}
-        const px=[d[idx],d[idx+1],d[idx+2]];
-        const yLuma=luma(px);
-        const sat=Math.max(px[0],px[1],px[2])-Math.min(px[0],px[1],px[2]);
-        if((yLuma<65||yLuma>235)&&sat<36){
-          const rs=[],gs=[],bs=[];
-          for(let dy=-4;dy<=4;dy+=2){
-            for(let dx=-4;dx<=4;dx+=2){
-              const cx=Math.max(0,Math.min(sw-1,x+dx)),cy=Math.max(0,Math.min(sh-1,y+dy));
-              const ni=(cy*sw+cx)*4;
-              const nl=luma([d[ni],d[ni+1],d[ni+2]]);
-              if(Math.abs(nl-yLuma)>40){rs.push(d[ni]);gs.push(d[ni+1]);bs.push(d[ni+2]);}
-            }
-          }
-          if(rs.length>=3){
-            o[idx]=median(rs);o[idx+1]=median(gs);o[idx+2]=median(bs);o[idx+3]=215;
-            continue;
-          }
-        }
-        o[idx+3]=0;
-      }
+  // Compute smooth median colors along each of the 4 borders so bilinear blending NEVER creates plaid barcode stripes.
+  const collectRow=(y)=>{
+    const rs=[],gs=[],bs=[];
+    for(let x=rx1;x<rx2;x+=Math.max(1,Math.floor(box.w/24))){
+      const c=samplePx(x,y,true);rs.push(c[0]);gs.push(c[1]);bs.push(c[2]);
     }
-    const tmp=ctx.canvas.ownerDocument.createElement('canvas');
-    tmp.width=sw;tmp.height=sh;
-    tmp.getContext('2d').putImageData(out,0,0);
-    ctx.save();
-    ctx.filter='blur(0.8px)';
-    ctx.drawImage(tmp,sx,sy);
-    ctx.restore();
-    return;
-  }
+    return rs.length?[median(rs),median(gs),median(bs)]:[240,240,240];
+  };
+  const collectCol=(x)=>{
+    const rs=[],gs=[],bs=[];
+    for(let y=ry1;y<ry2;y+=Math.max(1,Math.floor(box.h/24))){
+      const c=samplePx(x,y,false);rs.push(c[0]);gs.push(c[1]);bs.push(c[2]);
+    }
+    return rs.length?[median(rs),median(gs),median(bs)]:[240,240,240];
+  };
+  const topC=collectRow(Math.max(0,ry1-Math.min(3,pad-1)));
+  const botC=collectRow(Math.min(sh-1,ry2+Math.min(2,pad-1)));
+  const leftC=collectCol(Math.max(0,rx1-Math.min(3,pad-1)));
+  const rightC=collectCol(Math.min(sw-1,rx2+Math.min(2,pad-1)));
+  const maxAlpha=(harshEdge||noisyBorder)?236:255;
 
   for(let y=0;y<sh;y++){
     for(let x=0;x<sw;x++){
@@ -446,18 +429,14 @@ function inpaintComplexBox(ctx,originalCtx,box,canvasW,canvasH){
       }
       const u=Math.max(0,Math.min(1,(x-rx1)/Math.max(1,box.w-1)));
       const v=Math.max(0,Math.min(1,(y-ry1)/Math.max(1,box.h-1)));
-      const topC=samplePx(x,Math.max(0,ry1-Math.min(3,pad-1)),true);
-      const botC=samplePx(x,Math.min(sh-1,ry2+Math.min(2,pad-1)),true);
-      const leftC=samplePx(Math.max(0,rx1-Math.min(3,pad-1)),y,false);
-      const rightC=samplePx(Math.min(sw-1,rx2+Math.min(2,pad-1)),y,false);
-      // Weight closer edges higher (inverse distance weighting).
-      const wt=1/(v+0.08),wb=1/(1-v+0.08),wl=1/(u+0.08),wr=1/(1-u+0.08);
+      // Smooth inverse-distance blend of the 4 edge medians (smooth gradients stay crisp; barcodes are impossible).
+      const wt=1/(v+0.15),wb=1/(1-v+0.15),wl=1/(u+0.15),wr=1/(1-u+0.15);
       const wSum=wt+wb+wl+wr;
       const r=(topC[0]*wt+botC[0]*wb+leftC[0]*wl+rightC[0]*wr)/wSum;
       const g=(topC[1]*wt+botC[1]*wb+leftC[1]*wl+rightC[1]*wr)/wSum;
       const b=(topC[2]*wt+botC[2]*wb+leftC[2]*wl+rightC[2]*wr)/wSum;
-      // Full opacity across the entire text box (zero ghost strokes), smoothly feathering outward across pad.
-      const alpha=outDist<=1?255:Math.round(Math.max(0,1-(outDist-1)/Math.max(1,pad-1))*255);
+      // Cleanly cover stylized original lettering without ghost strokes, smoothly feathering outward across pad.
+      const alpha=outDist<=1?maxAlpha:Math.round(Math.max(0,1-(outDist-1)/Math.max(1,pad-1))*maxAlpha);
       o[idx]=Math.round(r);o[idx+1]=Math.round(g);o[idx+2]=Math.round(b);o[idx+3]=alpha;
     }
   }
@@ -465,7 +444,7 @@ function inpaintComplexBox(ctx,originalCtx,box,canvasW,canvasH){
   tmp.width=sw;tmp.height=sh;
   tmp.getContext('2d').putImageData(out,0,0);
   ctx.save();
-  ctx.filter='blur(1.2px)';
+  ctx.filter=(harshEdge||noisyBorder)?'blur(2px)':'blur(1.2px)';
   ctx.drawImage(tmp,sx,sy);
   ctx.restore();
 }

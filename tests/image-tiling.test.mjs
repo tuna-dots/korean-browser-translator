@@ -151,7 +151,9 @@ test('dedicated imageProvider/imageModel overrides text provider and editImageRe
       if (String(url).includes('gemini-2.5-flash')) {
         return new Response(JSON.stringify({ error: { code: 404, message: 'models/gemini-2.5-flash is not found' } }), { status: 404, headers: { 'content-type': 'application/json' } });
       }
-      const chunk = `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ original: 'ネル!!', translation: '네루!!', source_language: 'ja', regions: [{ box: [600, 50, 300, 250], original: 'ネル!!', translation: '네루!!', align: 'center', color: '#ffffff' }] }) }] } }] })}\n\n`;
+      const reqBody = JSON.parse(options.body);
+      assert.ok(Array.isArray(reqBody.safetySettings) && reqBody.safetySettings.some(s => s.category === 'HARM_CATEGORY_SEXUALLY_EXPLICIT' && s.threshold === 'BLOCK_NONE'));
+      const chunk = `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ thought: true, text: 'thinking about manga bubbles...' }, { text: JSON.stringify({ original: 'ネル!!', translation: '네루!!', source_language: 'ja', regions: [{ box: [600, 50, 412, 250], original: 'ネル!!', translation: '네루!!', align: 'center', color: '#ffffff' }] }) }] } }] })}\n\n`;
       return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(chunk)); c.close(); } }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
     }
     if (String(url).includes('generativelanguage.googleapis.com') && String(url).includes(':generateContent')) {

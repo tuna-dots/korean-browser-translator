@@ -10,7 +10,7 @@ import {TARGET_LANGUAGES,targetMissing,requireTarget,targetInstruction,targetMat
 import {restoreMissingEmoji} from '../shared/non-prose.mjs';
 import {validateReasoning} from '../shared/reasoning.mjs';
 import {TRANSLATION_FORMAT,IMAGE_TEXT_FORMAT,IMAGE_TYPESET_FORMAT,formatUnsupported} from './translation-format.mjs';
-import {listProviderModels,requestProvider,requestImageEdit,IMAGE_EDIT_DEFAULTS,pickLiveProviderModel} from './providers.mjs';
+import {listProviderModels,requestProvider,requestImageEdit,IMAGE_EDIT_DEFAULTS,pickLiveProviderModel,extractJsonPayload} from './providers.mjs';
 import {KEY_PROVIDERS,providerInfo,isCompatibleProviderModel} from '../shared/providers.mjs';
 
 const longLetterRun = /(\p{Letter})\1{11,}/gu;
@@ -85,8 +85,32 @@ export async function completeResponse(response, onDelta = () => {}, onActivity 
   return text;
 }
 export function parseJson(text) {
-  try { return JSON.parse(text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')); }
-  catch { throw new AppError('translation_format', '번역 응답 형식을 읽지 못했습니다. 재번역을 눌러 다시 시도해 주세요.'); }
+  const cleaned = String(text ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  try { return JSON.parse(cleaned); }
+  catch {
+    const extracted = extractJsonPayload(cleaned);
+    if (extracted && extracted !== cleaned) {
+      try { return JSON.parse(extracted); } catch {}
+    }
+    throw new AppError('translation_format', '번역 응답 형식을 읽지 못했습니다. 재번역을 눌러 다시 시도해 주세요.');
+  }
+}
+
+function normalizeModelRegions(rawRegions) {
+  if (!Array.isArray(rawRegions)) return rawRegions;
+  return rawRegions
+    .filter(r => r && typeof r === 'object' && Array.isArray(r.box) && r.box.length === 4 && typeof r.translation === 'string' && r.translation.trim())
+    .map(r => {
+      let [x, y, w, h] = r.box.map(Number);
+      if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(w) && Number.isFinite(h)) {
+        // Clamp minor border rounding overshoot from Vision models (e.g. -8..1040) without masking wildly invalid boxes.
+        if (x >= -20 && x < 0) { w += x; x = 0; }
+        if (y >= -20 && y < 0) { h += y; y = 0; }
+        if (x >= 0 && x < 1000 && x + w > 1000 && x + w <= 1045) w = Math.max(1, 1000 - x);
+        if (y >= 0 && y < 1000 && y + h > 1000 && y + h <= 1045) h = Math.max(1, 1000 - y);
+      }
+      return { ...r, original: typeof r.original === 'string' ? r.original : '', box: [x, y, w, h] };
+    });
 }
 export function parseTranslations(text, length) {
   return parseTranslationItems(text,length).map(item=>item.text);
@@ -529,7 +553,7 @@ function resolveImageModelFor(settings, provider) {
           fetcher: this.fetcher,
         });
       } catch (err) {
-        if (!rawEditModel && err instanceof AppError && (err.code === 'model_not_found' || err.details?.status === 404)) {
+        if (err instanceof AppError && (err.code === 'model_not_found' || err.details?.status === 404)) {
           const refreshed = await this.models(true, null, provider, true).catch(() => []);
           const fallback = pickLiveProviderModel(provider, refreshed, 'image_edit');
           if (fallback && fallback !== model) {
@@ -579,7 +603,7 @@ function resolveImageModelFor(settings, provider) {
         }
         const value=parseJson(text);
         if(typeof value.original!=='string'||typeof value.translation!=='string'||value.original.length>60000||value.translation.length>60000) throw new AppError('translation_format','이미지 인식 결과 형식이 올바르지 않습니다.');
-        const regions=typeset?validateRegions(value.regions):undefined;if(typeset&&value.original.trim()&&!regions.length)throw new AppError('image_layout','글자를 인식했지만 식질 위치를 받지 못했습니다. 다시 시도해 주세요.');
+        const regions=typeset?validateRegions(normalizeModelRegions(value.regions)):undefined;if(typeset&&value.original.trim()&&!regions.length)throw new AppError('image_layout','글자를 인식했지만 식질 위치를 받지 못했습니다. 다시 시도해 주세요.');
         this.vision.set(key,'verified'); return {original:value.original,translation:value.translation,sourceLanguage:sourceLanguage(value.source_language),targetLanguage:context.targetLanguage,...(typeset?{regions}:{}),mode:'vision',model:context.model,provider};
       });
       let result;

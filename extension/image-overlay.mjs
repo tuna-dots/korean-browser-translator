@@ -39,6 +39,30 @@ function samePath(a,b){
   }catch{return false;}
 }
 
+function findAllMedia(root, out = []) {
+  for (const el of root.querySelectorAll('img,canvas')) {
+    if (!el.closest?.('[data-kbt-output]')) out.push(el);
+  }
+  for (const el of root.querySelectorAll('*')) {
+    if (el.shadowRoot) findAllMedia(el.shadowRoot, out);
+  }
+  return out;
+}
+
+function findBackgroundImageTarget(doc) {
+  let best = null, bestArea = 0;
+  for (const el of doc.querySelectorAll('div,section,figure,a,main')) {
+    if (el.closest?.('[data-kbt-output]')) continue;
+    const area = visibleArea(el);
+    if (area <= bestArea || area < 40000) continue;
+    const bg = getComputedStyle(el).backgroundImage;
+    if (bg && bg !== 'none' && bg.includes('url(')) {
+      best = el; bestArea = area;
+    }
+  }
+  return best;
+}
+
 export class ImageOverlays {
   constructor(document,notice,getSettings=()=>({imageTiling:true,imageQuality:'balanced'})){this.document=document;this.notice=notice;this.getSettings=getSettings;this.jobs=new Map();this.live=new Map();this.contextTarget=null;this.epoch=0;
     document.addEventListener('contextmenu',event=>{
@@ -53,7 +77,8 @@ export class ImageOverlays {
     this.resize=new ResizeObserver(this.update);
   }
   findTarget(src,fallbackLargest=false){
-    const imgs=[...this.document.images].filter(img=>{const r=img.getBoundingClientRect();return r.width>=32&&r.height>=32;});
+    const allMedia=findAllMedia(this.document);
+    const imgs=allMedia.filter(el=>{if(el.tagName!=='IMG')return false;const r=el.getBoundingClientRect();return r.width>=24&&r.height>=24;});
     if(src){
       const exact=imgs.filter(img=>img.currentSrc===src||img.src===src);
       if(exact.includes(this.contextTarget))return this.contextTarget;
@@ -68,37 +93,97 @@ export class ImageOverlays {
     }
     if(this.contextTarget?.isConnected&&visibleArea(this.contextTarget)>0)return this.contextTarget;
     if(fallbackLargest||src){
-      const media=[...imgs,...this.document.querySelectorAll('canvas')].filter(el=>{
-        if(el.closest?.('[data-kbt-output]'))return false;
+      const readerImgs=[...this.document.querySelectorAll('#comicImages img, .comic-image img, [id*="comic"] img, [class*="reader"] img')].filter(el=>visibleArea(el)>0);
+      if(readerImgs.length){
+        readerImgs.sort((a,b)=>visibleArea(b)-visibleArea(a));
+        return readerImgs[0];
+      }
+      const media=allMedia.filter(el=>{
         const r=el.getBoundingClientRect();
-        return r.width>=120&&r.height>=120&&visibleArea(el)>0;
+        return r.width>=100&&r.height>=100&&visibleArea(el)>0;
       });
       media.sort((a,b)=>visibleArea(b)-visibleArea(a));
       if(media[0])return media[0];
+      const bgTarget=findBackgroundImageTarget(this.document);
+      if(bgTarget)return bgTarget;
     }
     return null;
   }
   prepare(src,fallbackLargest=false){
-    const image=this.findTarget(src,fallbackLargest);if(!image)return {};
+    const image=this.findTarget(src,fallbackLargest);
+    if(!image){
+      if(!fallbackLargest)return {};
+      const job=crypto.randomUUID();
+      this.jobs.set(job,{image:this.document.documentElement,src:`viewport:${job}`,viewportOverlay:true,epoch:this.epoch,scroller:null,savedScrollX:scrollX,savedScrollY:scrollY});
+      return {job,viewportFallback:true,srcUrl:`viewport:${job}`,rect:{x:0,y:0,width:innerWidth,height:innerHeight},viewport:{width:innerWidth,height:innerHeight}};
+    }
     const r=image.getBoundingClientRect();const {w:natW,h:natH}=mediaSize(image);
     if(!r.width||!r.height||natW*natH>80000000)return {};
     const scroller=findScrollContainer(image);
     const job=crypto.randomUUID();
-    const resolvedSrc=image.tagName==='CANVAS'?`canvas:${job}`:(image.currentSrc||image.src||src||'');
+    const isDirectMedia=image.tagName==='IMG'||image.tagName==='CANVAS';
+    const resolvedSrc=image.tagName==='CANVAS'?`canvas:${job}`:image.tagName==='IMG'?(image.currentSrc||image.src||src||''):`bg:${job}`;
     this.jobs.set(job,{
       image,src:resolvedSrc,epoch:this.epoch,scroller,
       savedScrollX:scroller?scroller.scrollLeft:scrollX,
       savedScrollY:scroller?scroller.scrollTop:scrollY,
     });
     while(this.jobs.size>10)this.jobs.delete(this.jobs.keys().next().value);
-    // Same-origin/CORS-enabled images and untainted canvases can be read directly at original resolution.
-    try{
-      const probe=this.document.createElement('canvas');probe.width=1;probe.height=1;const pctx=probe.getContext('2d');pctx.drawImage(image,0,0,1,1);probe.toDataURL('image/png');
-      return {job,directImage:true,srcUrl:resolvedSrc,dataUrl:prepareImage(image,null,null,this.document,{quality:this.getSettings().imageQuality})};
-    }catch{}
+    if(isDirectMedia){
+      // Same-origin/CORS-enabled images and untainted canvases can be read directly at original resolution.
+      try{
+        const probe=this.document.createElement('canvas');probe.width=1;probe.height=1;const pctx=probe.getContext('2d');pctx.drawImage(image,0,0,1,1);probe.toDataURL('image/png');
+        return {job,directImage:true,srcUrl:resolvedSrc,dataUrl:prepareImage(image,null,null,this.document,{quality:this.getSettings().imageQuality})};
+      }catch{}
+    }
     const fullyVisible=r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;
     if(fullyVisible)return {job,srcUrl:resolvedSrc,rect:{x:r.x,y:r.y,width:r.width,height:r.height},viewport:{width:innerWidth,height:innerHeight}};
     return {job,srcUrl:resolvedSrc,scrollCapture:true,imageRect:{width:r.width,height:r.height},viewport:{width:innerWidth,height:innerHeight}};
+  }
+  prepareAll(maxCount=24){
+    const readerImgs=[...this.document.querySelectorAll('#comicImages img, .comic-image img, [id*="comic"] img, [class*="reader"] img')];
+    const pool=readerImgs.length?readerImgs:findAllMedia(this.document);
+    const seen=new Set();
+    const candidates=[];
+    for(const el of pool){
+      if(seen.has(el)||this.live.has(el)||el.closest?.('[data-kbt-output]'))continue;
+      seen.add(el);
+      const r=el.getBoundingClientRect();
+      const {w:natW,h:natH}=mediaSize(el);
+      if(r.width<150||r.height<150||natW*natH>80000000)continue;
+      candidates.push({el,top:r.top+scrollY,left:r.left+scrollX});
+    }
+    candidates.sort((a,b)=>Math.abs(a.top-b.top)>24?a.top-b.top:a.left-b.left);
+    const selected=candidates.slice(0,maxCount);
+    const items=[];
+    for(const {el} of selected){
+      const r=el.getBoundingClientRect();
+      const scroller=findScrollContainer(el);
+      const job=crypto.randomUUID();
+      const isDirectMedia=el.tagName==='IMG'||el.tagName==='CANVAS';
+      const resolvedSrc=el.tagName==='CANVAS'?`canvas:${job}`:el.tagName==='IMG'?(el.currentSrc||el.src||''):`bg:${job}`;
+      this.jobs.set(job,{
+        image:el,src:resolvedSrc,epoch:this.epoch,scroller,
+        savedScrollX:scroller?scroller.scrollLeft:scrollX,
+        savedScrollY:scroller?scroller.scrollTop:scrollY,
+      });
+      let directImage=false,dataUrl=null;
+      if(isDirectMedia){
+        try{
+          const probe=this.document.createElement('canvas');probe.width=1;probe.height=1;const pctx=probe.getContext('2d');pctx.drawImage(el,0,0,1,1);probe.toDataURL('image/png');
+          directImage=true;dataUrl=prepareImage(el,null,null,this.document,{quality:this.getSettings().imageQuality});
+        }catch{}
+      }
+      const fullyVisible=r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;
+      items.push({
+        job,directImage,dataUrl,srcUrl:resolvedSrc,
+        rect:fullyVisible?{x:r.x,y:r.y,width:r.width,height:r.height}:null,
+        viewport:fullyVisible?{width:innerWidth,height:innerHeight}:null,
+        scrollCapture:!directImage&&!fullyVisible,
+      });
+    }
+    while(this.jobs.size>40)this.jobs.delete(this.jobs.keys().next().value);
+    return {items,savedScrollX:scrollX,savedScrollY:scrollY};
   }
   scrollForCapture(jobId,stepIndex=0){
     const job=this.jobs.get(jobId);if(!job||!job.image.isConnected)return {done:true};
@@ -143,7 +228,7 @@ export class ImageOverlays {
       window.scrollTo({left:job.savedScrollX??0,top:job.savedScrollY??0,behavior:'instant'});
     }
   }
-  async start(message,retryJob,retryToken){const job=retryJob??this.jobs.get(message.job);if(!job)return;const currentSrc=job.image.tagName==='CANVAS'?job.src:(job.image.currentSrc||job.image.src);if(job.epoch!==this.epoch||!job.image.isConnected||(currentSrc&&job.src&&currentSrc!==job.src)){this.notice('이미지가 변경되었습니다. 현재 이미지에서 우클릭 번역을 다시 실행해 주세요.');return;}this.jobs.delete(message.job);this.notice('이미지 글자를 번역하고 식질하는 중입니다…');
+  async start(message,retryJob,retryToken){const job=retryJob??this.jobs.get(message.job);if(!job)return {ok:false};const isImg=job.image.tagName==='IMG';const currentSrc=isImg?(job.image.currentSrc||job.image.src):job.src;if(job.epoch!==this.epoch||!job.image.isConnected||(isImg&&currentSrc&&job.src&&currentSrc!==job.src)){if(!message.batchLabel)this.notice('이미지가 변경되었습니다. 현재 이미지에서 번역을 다시 실행해 주세요.');return {ok:false};}this.jobs.delete(message.job);this.notice(message.batchLabel?`${message.batchLabel} 번역·식질 중…`:'이미지 글자를 번역하고 식질하는 중입니다…');
     try{
       const settings=this.getSettings();
       let image;
@@ -177,22 +262,23 @@ export class ImageOverlays {
         }
         result=mergeTileRegions(tileResults,imgW,imgH);
       }
-      const latestSrc=job.image.tagName==='CANVAS'?job.src:(job.image.currentSrc||job.image.src);
-      if(job.epoch!==this.epoch||!job.image.isConnected||(latestSrc&&job.src&&latestSrc!==job.src))return;
-      if(!result.regions?.length){this.notice('이미지에서 식질할 글자를 찾지 못했습니다.',undefined,undefined,true);return;}
+      const latestSrc=isImg?(job.image.currentSrc||job.image.src):job.src;
+      if(job.epoch!==this.epoch||!job.image.isConnected||(isImg&&latestSrc&&job.src&&latestSrc!==job.src))return;
+      if(!result.regions?.length){if(!message.batchLabel)this.notice('이미지에서 식질할 글자를 찾지 못했습니다.',undefined,undefined,true);return {ok:true,empty:true};}
       for(const region of result.regions)requireTarget(region.original,region.translation,result.targetLanguage??'ko');
-      const output=typesetImage(this.document,image,result.regions).toDataURL('image/png');this.attach(job.image,job.src,image,result,output);this.notice(`이미지 위에 ${targetName(result.targetLanguage)} 식질을 적용했습니다. 스크롤하며 보거나 툴바에서 보정·저장·원본 보기를 사용할 수 있습니다.`,undefined,undefined,true);
-    }catch(error){if(job.epoch===this.epoch)this.notice(error.message,()=>this.start(message,job,error.retryToken),error);}
+      const output=typesetImage(this.document,image,result.regions).toDataURL('image/png');this.attach(job.image,job.src,image,result,output,job.viewportOverlay===true);if(!message.batchLabel)this.notice(`이미지 위에 ${targetName(result.targetLanguage)} 식질을 적용했습니다. 스크롤하며 보거나 툴바에서 보정·저장·원본 보기를 사용할 수 있습니다.`,undefined,undefined,true);
+      return {ok:true,translated:true};
+    }catch(error){if(job.epoch===this.epoch&&!message.batchLabel)this.notice(error.message,()=>this.start(message,job,error.retryToken),error);return {ok:false,error:error.message};}
   }
-  attach(target,src,image,result,dataUrl){
+  attach(target,src,image,result,dataUrl,viewportOverlay=false){
     this.remove(target);if(this.live.size>=20)this.remove(this.live.keys().next().value);
     const host=this.document.createElement('div');host.dataset.kbtOutput='image';host.style.cssText='position:fixed;z-index:2147483646;pointer-events:none;';const shadow=host.attachShadow({mode:'closed'});
     const style=this.document.createElement('style');style.textContent=`:host{all:initial;color-scheme:light dark}img{display:block;width:100%;height:100%;object-fit:fill;pointer-events:none}img[hidden]{display:none}.toolbar{position:absolute;right:8px;top:8px;display:flex;gap:5px;align-items:center;padding:5px 7px;background:rgba(15,23,42,.88);backdrop-filter:blur(12px);color:#f1f5f9;border:1px solid rgba(148,163,184,.24);border-radius:12px;font:600 12px "Pretendard Variable",Pretendard,system-ui;pointer-events:auto;box-shadow:0 8px 24px rgba(0,0,0,.35)}button{font:600 12px "Pretendard Variable",Pretendard,system-ui;min-height:36px;background:rgba(30,41,59,.85);color:#f1f5f9;border:1px solid rgba(148,163,184,.25);border-radius:8px;padding:6px 10px;cursor:pointer;transition:background-color .15s ease,border-color .15s ease}button:hover{background:rgba(51,65,85,.95);border-color:#38bdf8}button:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}dialog{box-sizing:border-box;background:#ffffff;color:#0f172a;border:1px solid rgba(15,23,42,.14);border-radius:18px;padding:22px;max-width:960px;width:calc(100vw - 32px);max-height:92vh;overflow:auto;pointer-events:auto;box-shadow:0 24px 64px rgba(15,23,42,.35)}@media(prefers-color-scheme:dark){dialog{background:#131a29;color:#f1f5f9;border-color:rgba(148,163,184,.22);box-shadow:0 24px 64px rgba(0,0,0,.7)}}dialog::backdrop{background:rgba(2,6,23,.65);backdrop-filter:blur(4px)}dialog h2{font:750 18px "Pretendard Variable",Pretendard,system-ui;margin:0 0 14px;letter-spacing:-.02em}dialog .close{float:right;background:transparent;color:inherit;border-color:rgba(148,163,184,.28)}${EDITOR_CSS}`;
     const overlay=this.document.createElement('img');overlay.src=dataUrl;overlay.alt=result.translation.slice(0,12000);const toolbar=this.document.createElement('div');toolbar.className='toolbar';toolbar.append(languageBadge(this.document,result.sourceLanguage));
-    const state={host,shadow,overlay,toolbar,target,src,image,result,dataUrl,original:false};
+    const state={host,shadow,overlay,toolbar,target,src,image,result,dataUrl,original:false,viewportOverlay};
     const button=(label,onclick)=>{const el=this.document.createElement('button');el.textContent=label;el.onclick=onclick;toolbar.append(el);return el;};
     button('보정',()=>this.edit(state));button('PNG 저장',()=>downloadImage(state.dataUrl));const toggle=button('원본 보기',()=>{state.original=!state.original;overlay.hidden=state.original;toggle.textContent=state.original?'식질 보기':'원본 보기';});button('닫기',()=>this.remove(target));
-    shadow.append(style,overlay,toolbar);this.document.documentElement.append(host);this.live.set(target,state);this.resize.observe(target);this.refresh();
+    shadow.append(style,overlay,toolbar);this.document.documentElement.append(host);this.live.set(target,state);if(!viewportOverlay)this.resize.observe(target);this.refresh();
   }
   edit(state){
     if(state.dialog?.isConnected){state.dialog.showModal();return;}const dialog=this.document.createElement('dialog');const close=this.document.createElement('button');close.className='close';close.textContent='닫기';close.onclick=()=>dialog.close();const title=this.document.createElement('h2');title.textContent='이미지 식질 보정';dialog.setAttribute('aria-label',title.textContent);const container=this.document.createElement('div');dialog.append(close,title,container);state.shadow.append(dialog);state.dialog=dialog;
@@ -200,8 +286,14 @@ export class ImageOverlays {
   }
   refresh(){
     for(const [image,state]of this.live){
-      const curSrc=image.tagName==='CANVAS'?state.src:(image.currentSrc||image.src);
-      if(!image.isConnected||(curSrc&&state.src&&curSrc!==state.src)){this.remove(image);continue;}
+      if(state.viewportOverlay){
+        state.host.style.left='0px';state.host.style.top='0px';state.host.style.width=`${innerWidth}px`;state.host.style.height=`${innerHeight}px`;state.host.style.display='block';
+        state.toolbar.style.top='14px';state.toolbar.style.bottom='auto';
+        continue;
+      }
+      const isImg=image.tagName==='IMG';
+      const curSrc=isImg?(image.currentSrc||image.src):state.src;
+      if(!image.isConnected||(isImg&&curSrc&&state.src&&curSrc!==state.src)){this.remove(image);continue;}
       const r=image.getBoundingClientRect();
       state.host.style.left=`${r.left}px`;state.host.style.top=`${r.top}px`;state.host.style.width=`${r.width}px`;state.host.style.height=`${r.height}px`;
       const visible=r.width>0&&r.height>0&&r.bottom>0&&r.top<innerHeight&&r.right>0&&r.left<innerWidth;

@@ -2,7 +2,7 @@ import {normalizeDomains} from './auto-sites.mjs';
 import {isStandaloneNickname,readableText} from './non-prose.mjs';
 import {TARGET_LANGUAGES} from './target-language.mjs';
 import {PROVIDER_IDS,CLI_PRESETS,normalizeEndpoint} from './providers.mjs';
-export const VERSION = '1.2.0';
+export const VERSION = '1.2.1';
 export const HOST = 'com.local.korean_translator';
 export const DEFAULTS = Object.freeze({
   enabled: true, youtube: true, x: true, autoExpandText: false, autoExpandReplies: false, autoDomains: [], targetLanguage: 'ko',

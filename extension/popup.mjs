@@ -23,7 +23,7 @@ async function refresh() {
 $('settings').onclick = () => chrome.runtime.openOptionsPage();
 $('toggle').onclick = async () => { try { await rpc('HOST', { action: status.queue.paused ? 'resume' : 'pause' }); await refresh(); } catch (e) { error(e); } };
 $('style').onchange = async () => { try { const wasRunning = !status.queue.paused; await rpc('HOST', { action: 'settings', settings: { style: $('style').value } }); if (wasRunning) await rpc('HOST', { action: 'resume' }); await refresh(); } catch (e) { error(e); } };
-for (const [id, action] of [['page', 'page'], ['selection', 'selection'], ['restore', 'restore'], ['image', 'image-file']]) {
-  $(id).onclick = async () => { try { if (action === 'restore') await rpc('HOST', { action: 'pause' }); await rpc('TAB_ACTION', { action }); window.close(); } catch (e) { error(e); } };
+for (const [id, action] of [['page', 'page'], ['selection', 'selection'], ['restore', 'restore'], ['image', 'image-file'], ['screen-image', 'image-screen'], ['all-images', 'all-images']]) {
+  $(id)?.addEventListener('click', async () => { try { if (action === 'restore') await rpc('HOST', { action: 'pause' }); await rpc('TAB_ACTION', { action }); window.close(); } catch (e) { error(e); } });
 }
 await refresh().catch(error);

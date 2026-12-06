@@ -153,9 +153,11 @@ async function handle(message,sender,retry=false,task) {
       return result;
     }
     if(message.type==='TAB_ACTION') {
-      if(!['page','selection','restore','image-file'].includes(message.action))throw new AppError('forbidden','허용되지 않은 명령입니다.');
+      if(!['page','selection','restore','image-file','image-screen','all-images'].includes(message.action))throw new AppError('forbidden','허용되지 않은 명령입니다.');
       if(message.action==='image-file'){await chrome.tabs.create({url:chrome.runtime.getURL('result.html')});return {opened:true};}
       const [tab]=await chrome.tabs.query({active:true,currentWindow:true});if(!tab?.id)throw new AppError('no_tab','활성 페이지가 없습니다.');
+      if(message.action==='image-screen'){await cropImage(tab,{menuItemId:'kbt-image-page',frameId:0});return {started:true};}
+      if(message.action==='all-images'){void translateAllImages(tab).catch(error=>showResult({error:publicError(error).message}));return {started:true};}
       await ensureContent(tab.id);if(message.action!=='restore'){const state=await sync();if(state.queue.paused)await native('resume');await sync();}return chrome.tabs.sendMessage(tab.id,{type:'MANUAL_ACTION',action:message.action},{frameId:0});
     }
     if(message.type==='RESULT_DATA') {const key=`result:${message.key}`;const value=(await chrome.storage.session.get(key))[key];await chrome.storage.session.remove(key);return value??{};}
@@ -188,7 +190,8 @@ async function handle(message,sender,retry=false,task) {
   }
   if(message.type==='IMAGE_TRANSLATE') {
     const key=`image-ticket:${sender.tab.id}:${sender.frameId}`;const ticket=(await chrome.storage.session.get(key))[key];
-    if(!retry&&(!ticket||ticket.expires<Date.now()||ticket.documentId!==sender.documentId||ticket.job!==message.job))throw new AppError('forbidden','이미지에서 우클릭 번역을 다시 실행해 주세요.');
+    const validJob=ticket&&(ticket.job===message.job||(Array.isArray(ticket.jobs)&&ticket.jobs.includes(message.job)));
+    if(!retry&&(!validJob||ticket.expires<Date.now()||ticket.documentId!==sender.documentId))throw new AppError('forbidden','이미지에서 번역을 다시 실행해 주세요.');
     const remaining=Number.isInteger(ticket?.remaining)?ticket.remaining:1;
     if(!retry){if(remaining>1)await chrome.storage.session.set({[key]:{...ticket,remaining:remaining-1}});else await chrome.storage.session.remove(key);}
     const streamId=crypto.randomUUID();translationRoutes.set(streamId,{clientId:message.streamId,tabId:sender.tab.id,frameId:sender.frameId,documentId:sender.documentId});
@@ -235,12 +238,14 @@ async function cropImage(tab,info) {
   const current=await chrome.tabs.get(tab.id);const [active]=await chrome.tabs.query({active:true,windowId:tab.windowId});
   if(!current.active||active?.id!==tab.id)throw new AppError('image_not_visible','이미지가 있는 탭을 활성화한 뒤 다시 시도해 주세요.');
   await ensureContent(tab.id);
-  const fallbackLargest=info.menuItemId==='kbt-image-page';
-  const reply=await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_RECT',src:info.srcUrl??'',fallbackLargest},{frameId:info.frameId??0});
+  const fallbackLargest=info.menuItemId==='kbt-image-page'||!info.srcUrl;
+  let reply=await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_RECT',src:info.srcUrl??'',fallbackLargest},{frameId:0}).catch(()=>null);
+  if(!reply?.job&&!fallbackLargest){
+    reply=await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_RECT',src:info.srcUrl??'',fallbackLargest:true},{frameId:0}).catch(()=>null);
+  }
   if(!reply?.job)throw new AppError('image_not_visible','현재 화면에서 번역할 이미지를 찾지 못했습니다. 이미지가 보이도록 스크롤한 뒤 다시 시도해 주세요.');
-  if((info.frameId??0)!==0)throw new AppError('image_frame','프레임 속 이미지는 파일로 저장한 뒤 이미지 번역에서 선택해 주세요.');
   const fetchUrl=info.srcUrl||reply.srcUrl||'';
-  const originalImage=(reply.dataUrl||!fetchUrl||fetchUrl.startsWith('canvas:'))?null:await fetchOriginalImage(fetchUrl).catch(()=>null);
+  const originalImage=(reply.dataUrl||reply.viewportFallback||!fetchUrl||/^(?:canvas|bg|viewport):/.test(fetchUrl))?null:await fetchOriginalImage(fetchUrl).catch(()=>null);
   if(!reply.dataUrl&&!originalImage&&!reply.rect&&!reply.scrollCapture)throw new AppError('image_not_visible','원본 이미지를 불러오지 못했습니다. 이미지를 저장해 번역해 주세요.');
   let shot=null;let captures=null;let fullWidth=0;let fullHeight=0;
   if(!reply.dataUrl&&!originalImage&&reply.scrollCapture){
@@ -278,6 +283,56 @@ async function cropImage(tab,info) {
     rect:shot?reply.rect:null,viewport:shot?reply.viewport:null,
   },{documentId:ticket.documentId});
 }
+async function translateAllImages(tab) {
+  await ensureContent(tab.id);
+  const state=await sync();if(state.queue.paused)await native('resume');
+  const key=`ticket:${tab.id}:0`;const ticket=(await chrome.storage.session.get(key))[key];
+  const listed=await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_LIST_ALL'},{frameId:0});
+  const items=listed?.items??[];
+  if(!items.length){
+    await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_BATCH_NOTICE',text:'현재 페이지에서 번역할 큰 이미지를 찾지 못했습니다.',done:true},{frameId:0}).catch(()=>{});
+    return;
+  }
+  await chrome.storage.session.set({[`image-ticket:${tab.id}:0`]:{jobs:items.map(item=>item.job),documentId:ticket.documentId,remaining:items.length*10,expires:Date.now()+900000}});
+  await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_BATCH_NOTICE',text:`페이지 이미지 ${items.length}장 번역을 시작합니다…`},{frameId:0}).catch(()=>{});
+  let translated=0,skipped=0,failed=0,lastCaptureAt=0;
+  for(let idx=0;idx<items.length;idx++){
+    const item=items[idx];
+    const batchLabel=`페이지 이미지 (${idx+1}/${items.length})`;
+    const fetchUrl=item.srcUrl||'';
+    const originalImage=(item.dataUrl||!fetchUrl||/^(?:canvas|bg|viewport):/.test(fetchUrl))?null:await fetchOriginalImage(fetchUrl).catch(()=>null);
+    let shot=null,captures=null,fullWidth=0,fullHeight=0;
+    if(!item.dataUrl&&!originalImage){
+      captures=[];
+      try{
+        for(let step=0;step<8;step++){
+          const [stillActive]=await chrome.tabs.query({active:true,windowId:tab.windowId});
+          if(stillActive?.id!==tab.id)break;
+          const pos=await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_SCROLL_STEP',job:item.job,step},{frameId:0});
+          if(!pos||pos.done)break;
+          fullWidth=pos.fullWidth;fullHeight=pos.fullHeight;
+          const waitMs=Math.max(160,lastCaptureAt?580-(Date.now()-lastCaptureAt):160);
+          await new Promise(r=>setTimeout(r,waitMs));
+          lastCaptureAt=Date.now();
+          const frameShot=await chrome.tabs.captureVisibleTab(tab.windowId,{format:'png'});
+          captures.push({screenshot:frameShot,rect:pos.rect,clip:pos.clip,viewport:pos.viewport});
+          if(!pos.hasMore)break;
+        }
+      }catch{}
+      if(!captures.length){failed++;continue;}
+    }
+    const res=await chrome.tabs.sendMessage(tab.id,{
+      type:'IMAGE_START',job:item.job,directImage:item.directImage===true,dataUrl:item.dataUrl,originalImage,screenshot:shot,captures,fullWidth,fullHeight,
+      rect:null,viewport:null,batchLabel,waitDone:true,
+    },{documentId:ticket.documentId}).catch(()=>({ok:false}));
+    if(res?.translated)translated++;
+    else if(res?.empty)skipped++;
+    else failed++;
+  }
+  if(items[0])await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_SCROLL_RESTORE',job:items[0].job},{frameId:0}).catch(()=>{});
+  const summary=`페이지 이미지 번역 완료: ${translated}장 식질${skipped?`, 글자 없음 ${skipped}장`:''}${failed?`, 실패 ${failed}장`:''}.`;
+  await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_BATCH_NOTICE',text:summary,done:true},{frameId:0}).catch(()=>{});
+}
 chrome.contextMenus.onClicked.addListener(async(info,tab)=>{
   try {
     if(['kbt-auto-on','kbt-auto-off'].includes(info.menuItemId)){
@@ -306,3 +361,10 @@ function permissionsChanged(){permissionEpoch++;autoScriptKey=undefined;sync().c
 chrome.permissions?.onAdded.addListener(permissionsChanged);chrome.permissions?.onRemoved.addListener(permissionsChanged);
 chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==='models-refresh')native('models',{refresh:true}).then(result=>chrome.storage.local.set({models:result.models,modelsUpdatedAt:Date.now()})).catch(()=>{});});
 chrome.alarms.create('models-refresh',{periodInMinutes:60});
+chrome.commands?.onCommand?.addListener(async command=>{
+  if(command!=='translate-visible-image')return;
+  try{
+    const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+    if(tab?.id)await cropImage(tab,{menuItemId:'kbt-image-page',frameId:0});
+  }catch(error){await showResult({error:publicError(error).message});}
+});

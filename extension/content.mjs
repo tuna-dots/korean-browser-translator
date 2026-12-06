@@ -217,6 +217,12 @@ if(!globalThis.__koreanTranslator) {
     if(message.type==='IMAGE_RECT') {
       respond(images.prepare(message.src,message.fallbackLargest===true));return;
     }
+    if(message.type==='IMAGE_LIST_ALL') {
+      respond(images.prepareAll());return;
+    }
+    if(message.type==='IMAGE_BATCH_NOTICE') {
+      notice(message.text,undefined,undefined,message.done===true);respond({ok:true});return;
+    }
     if(message.type==='IMAGE_SCROLL_STEP') {
       respond(images.scrollForCapture(message.job,message.step??0));return;
     }
@@ -224,6 +230,7 @@ if(!globalThis.__koreanTranslator) {
       images.restoreScroll(message.job);respond({restored:true});return;
     }
     if(message.type==='IMAGE_START') {
+      if(message.waitDone){images.start(message).then(respond,err=>respond({ok:false,error:err?.message}));return true;}
       images.start(message);respond({started:true});return;
     }
     if(message.type==='MANUAL_ACTION') {

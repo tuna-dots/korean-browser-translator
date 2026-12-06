@@ -173,8 +173,21 @@ if(!globalThis.__koreanTranslator) {
     if(fontChanged)view.setFontSize(settings.fontSize);
     if(active()){if(changed||!wasActive){scan();if(pageMode)pageTranslate();}else if(pending.size)schedule();}
   }
-  chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&['settings','queue','connected','planEnabled','hostConnected','activeAccount'].some(key=>key in changes))chrome.storage.local.get(['settings','queue','connected','planEnabled','hostConnected','activeAccount']).then(applyState);});
-  rpc('GET_PUBLIC_STATE').then(applyState).catch(()=>{});
+  let stateSynced=false,syncingState=false,lastSyncAt=0;
+  async function syncState(force=false){
+    if(syncingState)return;
+    if(!force&&Date.now()-lastSyncAt<1500)return;
+    syncingState=true;lastSyncAt=Date.now();
+    try{
+      const state=await rpc('GET_PUBLIC_STATE');
+      if(state?.hostConnected)stateSynced=true;
+      await applyState(state);
+    }catch{}
+    finally{syncingState=false;}
+  }
+  chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&['settings','queue','connected','planEnabled','hostConnected','activeAccount'].some(key=>key in changes))chrome.storage.local.get(['settings','queue','connected','planEnabled','hostConnected','activeAccount']).then(state=>{if(state?.hostConnected)stateSynced=true;return applyState(state);});});
+  void syncState(true);
+  const initialSyncRetry=setTimeout(()=>{if(!stateSynced&&!suspended)void syncState(true);},1200);
   function retryButton(box,retry,error){
     if(!retry)return;activity.offerRetry(retry,error);activityView.render();const button=document.createElement('button');button.type='button';button.className='retry';button.textContent='재번역';button.onclick=async()=>{if(button.disabled||activity.retrying)return;const advice=retryAdvice(error);if(advice){notice(advice);return;}activity.retries.delete(retry);button.disabled=true;button.textContent='재번역 중…';box.body.setAttribute('aria-busy','true');try{await retry();}catch(error){if(box.host.isConnected)notice(error.message,retry);}finally{button.disabled=false;button.textContent='재번역';box.body.removeAttribute('aria-busy');}};box.actions.append(button);
   }
@@ -261,14 +274,20 @@ if(!globalThis.__koreanTranslator) {
       respond({started:true});return;
     }
   });
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)scan();});
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)return;
+    if(!stateSynced||!connected)void syncState(true);
+    else{scan();if(pageMode)pageTranslate();if(pending.size)schedule();}
+  });
+  addEventListener('load',()=>{if(!stateSynced)void syncState(true);else if(active())requestScan();});
   scanComposers();
-  document.addEventListener('yt-navigate-finish',()=>{generation++;failedBatches.clear();resetBatches();firstBatch=true;pending.clear();view.prune();scan();});
+  document.addEventListener('yt-navigate-finish',()=>{generation++;failedBatches.clear();resetBatches();firstBatch=true;pending.clear();view.prune();if(!stateSynced)void syncState(true);else scan();});
   document.addEventListener('scroll',refreshChat,{capture:true,passive:true});
   document.addEventListener('scroll',()=>{if(expansionEnabled())requestScan();},{capture:true,passive:true});
   addEventListener('resize',refreshChat,{passive:true});
-  const maintenance=setInterval(()=>{titles.scan();view.prune();images.refresh();refreshChat();if(active()&&!pageMode)scan();else{expandVisible();if(active())pageTranslate();}},3000);
+  const maintenance=setInterval(()=>{if(!document.hidden&&!stateSynced&&!suspended)void syncState();titles.scan();view.prune();images.refresh();refreshChat();if(active()&&!pageMode)scan();else{expandVisible();if(active())pageTranslate();}},3000);
   addEventListener('pagehide',event=>{
+    clearTimeout(initialSyncRetry);
     activity.clear();activityView.render();
     lifecycle++;suspended=true;resetBatches();pending.clear();clearTimeout(timer);clearTimeout(chatTimer);clearTimeout(scanTimer);timer=chatTimer=scanTimer=null;
     // Cached documents keep their observers and interval; Chrome freezes them until pageshow.
@@ -276,6 +295,6 @@ if(!globalThis.__koreanTranslator) {
   });
   addEventListener('pageshow',event=>{
     if(!event.persisted)return;const epoch=++lifecycle;
-    rpc('GET_PUBLIC_STATE').then(state=>{if(epoch!==lifecycle)return;suspended=false;applyState(state);requestScan();refreshChat();images.refresh();}).catch(()=>{});
+    rpc('GET_PUBLIC_STATE').then(state=>{if(epoch!==lifecycle)return;suspended=false;if(state?.hostConnected)stateSynced=true;applyState(state);requestScan();refreshChat();images.refresh();}).catch(()=>{});
   });
 }

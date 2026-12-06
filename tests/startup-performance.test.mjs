@@ -78,3 +78,61 @@ test('a reloaded page requesting identical text avoids the abandoned in-flight p
   oldStream.error(new DOMException('Aborted','AbortError'));assert.deepEqual((await fresh).translations,['새 페이지의 번역']);assert.equal(requests,2);
   await tick();assert.equal(api.inflight.size,0);assert.equal(api.cache.size,1);scheduler.pause();
 });
+
+test('GET_PUBLIC_STATE survives loading race and activated auto-site tabs auto-inject content script without refresh',async()=>{
+  const output=await build({entryPoints:['extension/background.mjs'],bundle:true,format:'iife',write:false,platform:'browser'});
+  let listener,nativeListener,onUpdated,onActivated,releaseStorage;
+  const injected=[];const aliveTabs=new Set([12]);
+  const id='eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+  const state={settings:{...DEFAULTS,model:'m',enabled:true,youtube:true},queue:{paused:false},connected:true,planEnabled:true,active:'a'};
+  let firstRead=true;
+  const chrome={
+    runtime:{
+      id,getURL:p=>`chrome-extension://${id}/${p}`,
+      onMessage:{addListener:fn=>listener=fn},
+      onInstalled:{addListener:()=>{}},
+      onStartup:{addListener:()=>{}},
+      connectNative:()=>({
+        onMessage:{addListener:fn=>nativeListener=fn},
+        onDisconnect:{addListener:()=>{}},
+        postMessage:message=>{queueMicrotask(()=>nativeListener({id:message.id,ok:true,result:state}));}
+      })
+    },
+    storage:{
+      local:{
+        get:()=>{if(firstRead){firstRead=false;return new Promise(r=>{releaseStorage=()=>r(state);});}return Promise.resolve(state);},
+        set:async()=>{}
+      },
+      session:{get:async()=>({})}
+    },
+    action:{setBadgeText:async()=>{},setBadgeBackgroundColor:async()=>{}},
+    scripting:{
+      insertCSS:async req=>{injected.push(['css',req.target.tabId]);},
+      executeScript:async req=>{injected.push(['js',req.target.tabId]);aliveTabs.add(req.target.tabId);}
+    },
+    tabs:{
+      onUpdated:{addListener:fn=>onUpdated=fn},
+      onActivated:{addListener:fn=>onActivated=fn},
+      onRemoved:{addListener:()=>{}},
+      get:async tabId=>({id:tabId,url:tabId===11?'https://www.youtube.com/watch?v=first':tabId===12?'https://www.youtube.com/watch?v=already':'https://example.org/'}),
+      sendMessage:async(tabId,msg)=>{if(msg.type==='KBT_PING'&&!aliveTabs.has(tabId))throw new Error('no receiver');return {ready:true};}
+    },
+    contextMenus:{onClicked:{addListener:()=>{}}},
+    alarms:{create:()=>{},onAlarm:{addListener:()=>{}}}
+  };
+  vm.runInNewContext(output.outputFiles[0].text,{chrome,URL,crypto:globalThis.crypto,setTimeout,clearTimeout,console});
+  const sender={id,tab:{id:11},frameId:0,documentId:'doc1',url:'https://www.youtube.com/watch?v=first'};
+  const pendingState=new Promise(resolve=>listener({type:'GET_PUBLIC_STATE'},sender,resolve));
+  onUpdated(11,{status:'loading'},{url:sender.url});
+  releaseStorage();
+  const res=await pendingState;
+  assert.equal(res.ok,true);
+  assert.equal(res.result.hostConnected,true);
+  assert.equal(res.result.connected,true);
+
+  onActivated({tabId:11});
+  onActivated({tabId:12});
+  onActivated({tabId:13});
+  await new Promise(r=>setTimeout(r,20));
+  assert.deepEqual(injected,[['css',11],['js',11]]);
+});

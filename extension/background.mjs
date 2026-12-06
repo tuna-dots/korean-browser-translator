@@ -34,6 +34,40 @@ function cancelTabTranslations(tabId){
   for(const [token,retry]of retries)if(retry.sender.tab?.id===tabId)retries.delete(token);
 }
 let warming;
+const injectingTabs=new Set();
+async function canAutoInject(hostname,settings){
+  if(!settings?.enabled||!autoSiteAllowed(hostname,settings))return false;
+  if(builtInSite(hostname))return true;
+  if(!chrome.permissions?.contains)return false;
+  for(const domain of settings.autoDomains??[]){
+    if(domainMatches(hostname,domain)&&await chrome.permissions.contains({origins:domainOrigins([domain])}))return true;
+  }
+  return false;
+}
+async function ensureAutoTab(tab,explicitSettings){
+  if(!tab?.id||tab.discarded||!tab.url||injectingTabs.has(tab.id))return;
+  let parsed;
+  try{parsed=new URL(tab.url);}catch{return;}
+  if(!['https:','http:'].includes(parsed.protocol))return;
+  if(!chrome.tabs?.sendMessage||!chrome.scripting?.executeScript)return;
+  const settings=explicitSettings??{...DEFAULTS,...(await chrome.storage.local.get(['settings'])).settings};
+  if(!await canAutoInject(parsed.hostname,settings))return;
+  injectingTabs.add(tab.id);
+  try{
+    try{await chrome.tabs.sendMessage(tab.id,{type:'KBT_PING'},{frameId:0});return;}catch{}
+    const target={tabId:tab.id,allFrames:Boolean(builtInSite(parsed.hostname))};
+    await chrome.scripting.insertCSS?.({target,files:['content.css']}).catch(()=>{});
+    await chrome.scripting.executeScript({target,files:['content.js']});
+  }catch{}
+  finally{injectingTabs.delete(tab.id);}
+}
+async function ensureAutoTabs(explicitSettings){
+  if(!chrome.tabs?.query)return;
+  const settings=explicitSettings??{...DEFAULTS,...(await chrome.storage.local.get(['settings'])).settings};
+  if(!settings?.enabled)return;
+  const tabs=await chrome.tabs.query({}).catch(()=>[]);
+  for(const tab of tabs)void ensureAutoTab(tab,settings);
+}
 async function warmHost(url){
   try{
     const parsed=new URL(url);if(!['https:','http:'].includes(parsed.protocol))return;
@@ -45,8 +79,14 @@ async function warmHost(url){
     try{await work;}finally{if(warming===work)warming=null;}
   }catch{}
 }
-chrome.tabs.onUpdated?.addListener((tabId,change,tab)=>{if(change.status==='loading'){cancelTabTranslations(tabId);warmHost(change.url??tab?.url);}});
-chrome.tabs.onRemoved?.addListener(cancelTabTranslations);
+chrome.tabs?.onUpdated?.addListener((tabId,change,tab)=>{
+  if(change.status==='loading'){cancelTabTranslations(tabId);warmHost(change.url??tab?.url);}
+  else if(change.status==='complete'&&tab?.url){void ensureAutoTab(tab);}
+});
+chrome.tabs?.onActivated?.addListener(({tabId})=>{
+  chrome.tabs?.get?.(tabId).then(tab=>{if(tab?.url)void ensureAutoTab(tab);}).catch(()=>{});
+});
+chrome.tabs?.onRemoved?.addListener(cancelTabTranslations);
 const retryable=new Set(['AUTO_TRANSLATE','TEXT_TRANSLATE','TITLE_TRANSLATE','IMAGE_TRANSLATE','RESULT_IMAGE','TRANSLATE_TEXT']);
 function retryError(error,message,sender){
   const result=publicError(error);
@@ -202,12 +242,12 @@ async function handle(message,sender,retry=false,task) {
     if(!entry)return{cancelled:!!preparing};translationRoutes.delete(entry[0]);return native('cancelTranslation',{streamId:entry[0]});
   }
   const state=await chrome.storage.local.get(['settings','queue','connected','planEnabled','hostConnected','activeAccount']);const settings={...DEFAULTS,...state.settings};
-  assertCurrent(sender,tabEpoch,task);
   if(message.type==='GET_PUBLIC_STATE') {
     // A new page can wake a stopped MV3 worker. Stored connection flags are not authoritative.
     try {const fresh=await publicState();return{settings:fresh.settings,queue:fresh.queue,connected:fresh.connected,planEnabled:fresh.planEnabled,hostConnected:true,activeAccount:fresh.active};}
     catch(error){return{...state,settings,hostConnected:false,connectionError:publicError(error).message};}
   }
+  assertCurrent(sender,tabEpoch,task);
   if(message.type==='IMAGE_TRANSLATE') {
     const key=`image-ticket:${sender.tab.id}:${sender.frameId}`;const ticket=(await chrome.storage.session.get(key))[key];
     const validJob=ticket&&(ticket.job===message.job||(Array.isArray(ticket.jobs)&&ticket.jobs.includes(message.job)));
@@ -381,7 +421,7 @@ chrome.contextMenus.onClicked.addListener(async(info,tab)=>{
   } catch(error){await showResult({error:publicError(error).message});}
 });
 function menus(){chrome.contextMenus.removeAll(()=>{chrome.contextMenus.create({id:'kbt-page',title:'이 페이지 전체 번역',contexts:['page']});chrome.contextMenus.create({id:'kbt-selection',title:'선택한 텍스트 번역',contexts:['selection']});chrome.contextMenus.create({id:'kbt-image',title:'이미지 번역·식질',contexts:['image']});chrome.contextMenus.create({id:'kbt-image-page',title:'화면 이미지 번역·식질',contexts:['page','link']});for(const [id,title]of [['kbt-auto-on','이 사이트 자동 번역 켜기'],['kbt-auto-off','이 사이트 자동 번역 끄기']])chrome.contextMenus.create({id,title,contexts:['all'],documentUrlPatterns:['http://*/*','https://*/*']});});}
-async function startup(){await chrome.storage.local.set({settings:{...DEFAULTS,...(await chrome.storage.local.get('settings')).settings}});await sync().then(async state=>{if(state.connected&&state.planEnabled)await native('models',{refresh:true});}).catch(()=>{});}
+async function startup(){const merged={...DEFAULTS,...(await chrome.storage.local.get('settings')).settings};await chrome.storage.local.set({settings:merged});await sync().then(async state=>{void ensureAutoTabs({...DEFAULTS,...state.settings});if(state.connected&&state.planEnabled)await native('models',{refresh:true});}).catch(()=>{void ensureAutoTabs(merged);});}
 chrome.runtime.onInstalled.addListener(()=>{menus();startup();});chrome.runtime.onStartup.addListener(startup);
 function permissionsChanged(){permissionEpoch++;autoScriptKey=undefined;sync().catch(()=>{});}
 chrome.permissions?.onAdded.addListener(permissionsChanged);chrome.permissions?.onRemoved.addListener(permissionsChanged);

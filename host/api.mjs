@@ -97,21 +97,31 @@ export function parseJson(text) {
   }
 }
 
-function normalizeModelRegions(rawRegions) {
+function normalizeModelRegions(rawRegions, { preferXYXY = false } = {}) {
   if (!Array.isArray(rawRegions)) return rawRegions;
-  return rawRegions
-    .filter(r => r && typeof r === 'object' && Array.isArray(r.box) && r.box.length === 4 && typeof r.translation === 'string' && r.translation.trim())
-    .map(r => {
-      let [x, y, w, h] = r.box.map(Number);
-      if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(w) && Number.isFinite(h)) {
-        // Clamp minor border rounding overshoot from Vision models (e.g. -8..1040) without masking wildly invalid boxes.
-        if (x >= -20 && x < 0) { w += x; x = 0; }
-        if (y >= -20 && y < 0) { h += y; y = 0; }
-        if (x >= 0 && x < 1000 && x + w > 1000 && x + w <= 1045) w = Math.max(1, 1000 - x);
-        if (y >= 0 && y < 1000 && y + h > 1000 && y + h <= 1045) h = Math.max(1, 1000 - y);
-      }
-      return { ...r, original: typeof r.original === 'string' ? r.original : '', box: [x, y, w, h] };
-    });
+  const valid = rawRegions.filter(r => r && typeof r === 'object' && Array.isArray(r.box) && r.box.length === 4 && typeof r.translation === 'string' && r.translation.trim());
+  const parsedBoxes = valid.map(r => r.box.map(Number));
+  const allValidXYXY = parsedBoxes.length > 0 && parsedBoxes.every(([a, b, c, d]) =>
+    Number.isFinite(a) && Number.isFinite(b) && Number.isFinite(c) && Number.isFinite(d)
+    && a >= -20 && b >= -20 && c > a && d > b && c <= 1045 && d <= 1045
+  );
+  const anyWHOverflow = parsedBoxes.some(([a, b, c, d]) => (a + c > 1045) || (b + d > 1045));
+  const useXYXY = allValidXYXY && (preferXYXY || anyWHOverflow);
+  return valid.map((r, i) => {
+    let [x, y, w, h] = parsedBoxes[i];
+    if (useXYXY) {
+      w = w - x;
+      h = h - y;
+    }
+    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(w) && Number.isFinite(h)) {
+      // Clamp minor border rounding overshoot from Vision models (e.g. -8..1040) without masking wildly invalid boxes.
+      if (x >= -20 && x < 0) { w += x; x = 0; }
+      if (y >= -20 && y < 0) { h += y; y = 0; }
+      if (x >= 0 && x < 1000 && x + w > 1000 && x + w <= 1045) w = Math.max(1, 1000 - x);
+      if (y >= 0 && y < 1000 && y + h > 1000 && y + h <= 1045) h = Math.max(1, 1000 - y);
+    }
+    return { ...r, original: typeof r.original === 'string' ? r.original : '', box: [x, y, w, h] };
+  });
 }
 export function parseTranslations(text, length) {
   return parseTranslationItems(text,length).map(item=>item.text);
@@ -599,13 +609,15 @@ function resolveImageModelFor(settings, provider) {
     onActivity('queued');const settings = await this.vault.settings(); const context = await this.imageContext(); const provider = context.provider ?? 'chatgpt_oauth'; const key = `${context.account.id}:${context.model}`;
     const mainProvider = settings.provider ?? 'chatgpt_oauth';
     const splitTranslate = settings.imageSplitTranslate === true && context.isImageOverride && provider !== mainProvider;
+    const isQwenVL = /^qwen.*vl/i.test(String(context.model ?? ''));
     const formatKey = `img:${provider}:${key}`;
     try {
       const runImage = async (repairMode = '') => this.scheduler.enqueue(async signal => {
+        const boxSpec = isQwenVL ? '[x1,y1,x2,y2]' : '[x,y,width,height]';
         const layout=typeset
           ?(splitTranslate
-            ?' Also include "regions":[{"box":[x,y,width,height],"original":"original text block","align":"center","color":"#000000"}]. IMPORTANT: A dark outer border frame displays 0..1000 coordinate rulers along the top/bottom (X) and left/right (Y) edges, where 0..1000 marks the EXACT inner image area (ignore the dark ruler border itself). Read the X and Y ruler ticks directly beside each speech bubble or graphic title to measure its exact [x,y,width,height] in 0..1000 inner-image coordinates so boxes never drift! For speech bubbles, combine ALL vertical or horizontal lines AND furigana inside the same bubble into ONE block, keeping the box tightly inside that bubble. Separate distinct speech bubbles. Include stylized poster headlines, cover titles, SFX, stamps, and banners with readable lettering. Skip pure author handles (@name) and copyright footers. Preserve natural reading order. Do NOT translate — transcribe the original text accurately in its source language and match original alignment and lettering color. Use an empty regions array only if there is truly no readable text.'
-            :' Also include "regions":[{"box":[x,y,width,height],"original":"original block","translation":"translated block in the target language","align":"center","color":"#000000"}]. IMPORTANT: A dark outer border frame displays 0..1000 coordinate rulers along the top/bottom (X) and left/right (Y) edges, where 0..1000 marks the EXACT inner image area (ignore the dark ruler border itself). Read the X and Y ruler ticks directly beside each speech bubble to measure its exact [x,y,width,height] in 0..1000 inner-image coordinates so boxes never drift vertically or onto character artwork! For speech bubbles, combine ALL vertical or horizontal lines AND any small furigana/ruby reading characters inside the same bubble into ONE coherent block, and keep the box tightly inside that bubble without crossing its black outline or neighboring panels. Separate distinct speech bubbles. For dense multi-line text screenshots (forum posts, greentext, chat logs, articles, documents), group contiguous lines into clean paragraph blocks whose box accurately covers the FULL width AND full multi-line height of those lines (never squeeze a multi-line paragraph into a single-line-tall strip!), use align:"left", and translate EVERY visible line from top to bottom without stopping early. Include stylized poster headlines, event titles, stamps, banners, captions, and UI labels with readable lettering. Skip pure copyright footers (such as © Company / trademark notices), author handles (@name), and pure watermarks that should remain untranslated. Preserve natural reading order (right-to-left for manga panels when applicable). Translate every readable block. Match original alignment and lettering color. Use an empty regions array only if there is truly no readable text anywhere in the image.')
+            ?` Also include "regions":[{"box":${boxSpec},"original":"original text block","align":"center","color":"#000000"}]. IMPORTANT: A dark outer border frame displays 0..1000 coordinate rulers along the top/bottom (X) and left/right (Y) edges, where 0..1000 marks the EXACT inner image area (ignore the dark ruler border itself). Read the X and Y ruler ticks directly beside each speech bubble or graphic title to measure its exact ${boxSpec} in 0..1000 inner-image coordinates so boxes never drift! For speech bubbles, combine ALL vertical or horizontal lines AND furigana inside the same bubble into ONE block, keeping the box tightly inside that bubble. Separate distinct speech bubbles. Include stylized poster headlines, cover titles, SFX, stamps, and banners with readable lettering. Skip pure author handles (@name) and copyright footers. Preserve natural reading order. Do NOT translate — transcribe the original text accurately in its source language and match original alignment and lettering color. Use an empty regions array only if there is truly no readable text.`
+            :` Also include "regions":[{"box":${boxSpec},"original":"original block","translation":"translated block in the target language","align":"center","color":"#000000"}]. IMPORTANT: A dark outer border frame displays 0..1000 coordinate rulers along the top/bottom (X) and left/right (Y) edges, where 0..1000 marks the EXACT inner image area (ignore the dark ruler border itself). Read the X and Y ruler ticks directly beside each speech bubble to measure its exact ${boxSpec} in 0..1000 inner-image coordinates so boxes never drift vertically or onto character artwork! For speech bubbles, combine ALL vertical or horizontal lines AND any small furigana/ruby reading characters inside the same bubble into ONE coherent block, and keep the box tightly inside that bubble without crossing its black outline or neighboring panels. Separate distinct speech bubbles. For dense multi-line text screenshots (forum posts, greentext, chat logs, articles, documents), group contiguous lines into clean paragraph blocks whose box accurately covers the FULL width AND full multi-line height of those lines (never squeeze a multi-line paragraph into a single-line-tall strip!), use align:"left", and translate EVERY visible line from top to bottom without stopping early. Include stylized poster headlines, event titles, stamps, banners, captions, and UI labels with readable lettering. Skip pure copyright footers (such as © Company / trademark notices), author handles (@name), and pure watermarks that should remain untranslated. Preserve natural reading order (right-to-left for manga panels when applicable). Translate every readable block. Match original alignment and lettering color. Use an empty regions array only if there is truly no readable text anywhere in the image.`)
           :'';
         const repairNote=repairMode==='empty'
           ?' The previous attempt returned no text regions. Look closely at the entire image including stylized graphic titles, decorative fonts, stamps, subtitles, ribbons, and banners with readable lettering, and extract every readable text block into regions.'
@@ -642,7 +654,7 @@ function resolveImageModelFor(settings, provider) {
           }
         }
         if(typeof value.original!=='string'||typeof value.translation!=='string'||value.original.length>60000||value.translation.length>60000) throw new AppError('translation_format','이미지 인식 결과 형식이 올바르지 않습니다.');
-        const regions=typeset?validateRegions(normalizeModelRegions(value.regions)):undefined;if(typeset&&value.original.trim()&&!regions.length)throw new AppError('image_layout','글자를 인식했지만 식질 위치를 받지 못했습니다. 다시 시도해 주세요.');
+        const regions=typeset?validateRegions(normalizeModelRegions(value.regions,{preferXYXY:isQwenVL})):undefined;if(typeset&&value.original.trim()&&!regions.length)throw new AppError('image_layout','글자를 인식했지만 식질 위치를 받지 못했습니다. 다시 시도해 주세요.');
         this.vision.set(key,'verified'); return {original:value.original,translation:value.translation,sourceLanguage:sourceLanguage(value.source_language),targetLanguage:context.targetLanguage,...(typeset?{regions}:{}),mode:splitTranslate?'vision_split':'vision',model:context.model,provider};
       });
       let result;

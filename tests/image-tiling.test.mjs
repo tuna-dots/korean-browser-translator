@@ -247,7 +247,7 @@ test('imageSplitTranslate extracts text via local Vision (stripping <think>) and
       assert.equal(body.model, 'qwen3-vl:8b');
       const ndjson = JSON.stringify({
         message: {
-          content: '<think>checking manga cover</think>{"original":"ネル!!\\nマイクロビキニ","source_language":"ja","regions":[{"box":[685,22,285,488],"original":"ネル!!","align":"center","color":"#ffffff"},{"box":[48,360,295,588],"original":"マイクロビキニ","align":"center","color":"#ff3377"}]}',
+          content: '<think>checking manga cover</think>{"original":"ネル!!\\nマイクロビキニ","source_language":"ja","regions":[{"box":[666,23,983,293],"original":"ネル!!","align":"center","color":"#ffffff"},{"box":[39,363,370,966],"original":"マイクロビキニ","align":"center","color":"#ff3377"}]}',
         },
         done: true,
       }) + '\n';
@@ -279,7 +279,9 @@ test('imageSplitTranslate extracts text via local Vision (stripping <think>) and
     assert.equal(res.mode, 'vision_split');
     assert.equal(res.regions.length, 2);
     assert.equal(res.regions[0].translation, '네루!!');
+    assert.deepEqual(res.regions[0].box, [666, 23, 317, 270]);
     assert.equal(res.regions[1].translation, '마이크로 비키니');
+    assert.deepEqual(res.regions[1].box, [39, 363, 331, 603]);
     assert.ok(calls.some(u => u.includes('127.0.0.1:11434/api/chat')));
     assert.ok(calls.some(u => u.includes('api.openai.com/v1/responses')));
   } finally {

@@ -1,7 +1,8 @@
 function median(values){const sorted=values.slice().sort((a,b)=>a-b);return sorted[Math.floor(sorted.length/2)]??255;}
 const rgb=values=>`rgb(${values.map(Math.round).join(',')})`;
 const luma=values=>values[0]*.2126+values[1]*.7152+values[2]*.0722;
-const FONT_FAMILY='"Pretendard Variable", Pretendard, "NanumSquareRound", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif';
+const FONT_FAMILY='"NanumSquareRound", "Pretendard Variable", Pretendard, "NanumBarunGothic", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif';
+const DISPLAY_FONT_FAMILY='"TmonMonsori Black", "BM JUA", "BM DoHyeon", "NanumSquare Neo Heavy", "Noto Sans KR Black", "HYHeadLine-Medium", "Malgun Gothic", sans-serif';
 
 export function pixelBox(region,width,height,pad=0){
   const [x,y,w,h]=region.box;
@@ -87,13 +88,13 @@ export function wrapText(context,text,width){
   return wrapGreedy(context,text,width);
 }
 
-export function fitText(context,text,width,height,initialSize,weight=700,minSize=8){
+export function fitText(context,text,width,height,initialSize,weight=700,minSize=8,fontFamily=FONT_FAMILY){
   const floor=Math.max(8,Math.round(minSize));
   const shortWords=String(text??'').trim().split(/\s+/).filter(w=>w.length>0&&w.length<=10);
   let size=Math.max(floor,Math.round(initialSize));
   let lines=[];
   for(;size>=floor;size--){
-    context.font=`${weight} ${size}px ${FONT_FAMILY}`;
+    context.font=`${weight} ${size}px ${fontFamily}`;
     // Avoid breaking normal Korean words mid-word unless font size is already tiny.
     const wordsFit=size<=Math.max(11,floor)||shortWords.every(w=>context.measureText(w).width<=width+0.5);
     if(!wordsFit)continue;
@@ -556,6 +557,72 @@ function drawFeatheredPatch(ctx,patchImage,cropBox,subRect,document){
   ctx.drawImage(tmp,cropBox.x,cropBox.y,w,h);
 }
 
+export function planLocalInpaintCrops(document,image,regions,maxRegions=12){
+  if(!Array.isArray(regions)||!regions.length)return [];
+  const width=image.naturalWidth||image.width,height=image.naturalHeight||image.height;
+  if(!width||!height)return [];
+  const source=document.createElement('canvas');source.width=width;source.height=height;
+  const original=source.getContext('2d');original.drawImage(image,0,0,width,height);
+  const padPx=Math.max(3,Math.round(width/420));
+  const crops=[];
+  for(let index=0;index<regions.length&&crops.length<maxRegions;index++){
+    const region=regions[index];
+    if(region.hidden||!region.translation?.trim())continue;
+    const rawBox=pixelBox(region,width,height,padPx);
+    if(rawBox.w<14||rawBox.h<14)continue;
+    const colors=colorsAt(original,rawBox,width,height);
+    const bubble=!colors.complex?detectBubbleInterior(original,rawBox,colors.backgroundRgb,width,height):null;
+    // Keep clean solid speech bubbles on instant 0ms canvas flood-fill; send only complex cover/artwork regions to local GPU LaMa.
+    if(bubble)continue;
+
+    const marginBase=Math.round(Math.max(rawBox.w,rawBox.h)*0.075);
+    const marginX=Math.min(36,Math.max(12,marginBase));
+    const marginY=Math.min(36,Math.max(12,marginBase));
+    const px=Math.max(0,rawBox.x-marginX),py=Math.max(0,rawBox.y-marginY);
+    const px2=Math.min(width,rawBox.x+rawBox.w+marginX),py2=Math.min(height,rawBox.y+rawBox.h+marginY);
+    const pw=Math.max(16,px2-px),ph=Math.max(16,py2-py);
+    const pasteBox={x:px,y:py,w:pw,h:ph};
+
+    // Give local GPU LaMa generous real surrounding artwork context (0% censorship, better background continuity).
+    const ctxPad=Math.min(140,Math.max(48,Math.round(Math.max(pw,ph)*0.32)));
+    const squareSize=Math.min(Math.max(width,height),Math.max(pw,ph)+ctxPad*2);
+    let sqX=Math.round(px+pw/2-squareSize/2);
+    let sqY=Math.round(py+ph/2-squareSize/2);
+    if(squareSize<=width)sqX=Math.max(0,Math.min(width-squareSize,sqX));
+    else sqX=Math.round((width-squareSize)/2);
+    if(squareSize<=height)sqY=Math.max(0,Math.min(height-squareSize,sqY));
+    else sqY=Math.round((height-squareSize)/2);
+
+    const outSide=Math.min(640,Math.max(128,Math.round(squareSize)));
+    const scale=outSide/squareSize;
+    const cropCanvas=document.createElement('canvas');
+    cropCanvas.width=outSide;
+    cropCanvas.height=outSide;
+    const cctx=cropCanvas.getContext('2d');
+    cctx.fillStyle='#808080';
+    cctx.fillRect(0,0,outSide,outSide);
+    const srcX=Math.max(0,sqX),srcY=Math.max(0,sqY);
+    const srcX2=Math.min(width,sqX+squareSize),srcY2=Math.min(height,sqY+squareSize);
+    const srcW=Math.max(1,srcX2-srcX),srcH=Math.max(1,srcY2-srcY);
+    cctx.drawImage(source,srcX,srcY,srcW,srcH,(srcX-sqX)*scale,(srcY-sqY)*scale,srcW*scale,srcH*scale);
+    const dataUrl=cropCanvas.toDataURL('image/jpeg',0.92);
+    const patchSubRect={
+      fx:(pasteBox.x-sqX)/squareSize,
+      fy:(pasteBox.y-sqY)/squareSize,
+      fw:pasteBox.w/squareSize,
+      fh:pasteBox.h/squareSize,
+    };
+    const boxFrac={
+      fx:(rawBox.x-sqX)/squareSize,
+      fy:(rawBox.y-sqY)/squareSize,
+      fw:rawBox.w/squareSize,
+      fh:rawBox.h/squareSize,
+    };
+    crops.push({index,region,cropBox:pasteBox,patchSubRect,boxFrac,dataUrl});
+  }
+  return crops;
+}
+
 export function planAiCropRegions(document,image,regions,mode='hybrid',maxRegions=8){
   if(!['hybrid','hybrid_styled','all_ai','all_ai_styled'].includes(mode)||!Array.isArray(regions)||!regions.length)return [];
   const width=image.naturalWidth||image.width,height=image.naturalHeight||image.height;
@@ -687,13 +754,13 @@ function buildVerticalTokens(text){
   return units.filter(Boolean);
 }
 
-function fitVerticalStack(ctx,tokens,availW,availH,maxSize,weight,minFont=12){
+function fitVerticalStack(ctx,tokens,availW,availH,maxSize,weight,minFont=12,fontFamily=DISPLAY_FONT_FAMILY){
   if(!tokens.length)return null;
   const lineRatio=1.03;
   let size=Math.min(Math.round(maxSize),Math.floor(availH/Math.max(1,tokens.length*lineRatio)));
   size=Math.max(minFont,size);
   for(;size>=minFont;size--){
-    ctx.font=`${weight} ${size}px ${FONT_FAMILY}`;
+    ctx.font=`${weight} ${size}px ${fontFamily}`;
     if(size*tokens.length*lineRatio<=availH+1&&tokens.every(t=>ctx.measureText(t).width<=availW+1))break;
   }
   return {size:Math.max(minFont,size),lines:tokens,lineRatio};
@@ -797,15 +864,16 @@ export function typesetImage(document,image,regions,{guides=false,selected=-1}={
       :Math.min(Math.max(minFont,availH*(isBubble?0.68:0.78)),maxCap,Math.sqrt((availW*availH)/Math.max(1.5,region.translation.length*(isBubble?0.78:0.72)))*(isBubble?1.1:1.2));
     const initial=region.fontSize||Math.max(minFont,autoInitial);
     const weight=isDisplayTitle?900:isComplex?800:(isBubble||isDenseProse?600:700);
+    const activeFont=isDisplayTitle?DISPLAY_FONT_FAMILY:FONT_FAMILY;
 
-    let {size,lines}=fitText(ctx,region.translation,availW,availH,initial,weight,minFont);
-    let lineRatio=isDenseProse?1.28:(isDisplayTitle?1.1:1.22);
+    let {size,lines}=fitText(ctx,region.translation,availW,availH,initial,weight,minFont,activeFont);
+    let lineRatio=isDenseProse?1.28:(isDisplayTitle?1.08:1.22);
 
     // Automatic vertical column layout for tall vertical manga titles / SFX (e.g. ネル!!, マイクロビキニ, きて!!).
     if(!region.fontSize&&isDisplayTitle&&box.h>=box.w*1.18&&!/\n/.test(region.translation)){
       const vTokens=buildVerticalTokens(region.translation);
       if(vTokens.length>=2&&vTokens.length<=10){
-        const vFit=fitVerticalStack(ctx,vTokens,availW*0.9,availH*0.94,maxCap,weight,minFont);
+        const vFit=fitVerticalStack(ctx,vTokens,availW*0.9,availH*0.94,maxCap,weight,minFont,activeFont);
         if(vFit&&vFit.size>=size*1.18){
           size=vFit.size;
           lines=vFit.lines;
@@ -852,7 +920,7 @@ export function typesetImage(document,image,regions,{guides=false,selected=-1}={
     ctx.direction=/\p{Script=Arabic}/u.test(region.translation)?'rtl':'ltr';
     const clipPad=isComplex?Math.max(14,Math.round(size*0.36)):6;
     ctx.beginPath();ctx.rect(box.x-clipPad,box.y-clipPad,box.w+clipPad*2,box.h+clipPad*2);ctx.clip();
-    ctx.font=`${weight} ${size}px ${FONT_FAMILY}`;
+    ctx.font=`${weight} ${size}px ${activeFont}`;
     ctx.textBaseline='middle';
     const align=(isDisplayTitle&&lines.length>=2)?'center':(region.align||'center');
     ctx.textAlign=align;
@@ -883,7 +951,7 @@ export function typesetImage(document,image,regions,{guides=false,selected=-1}={
         ctx.lineWidth=outerW;
         lines.forEach((line,i)=>ctx.strokeText(line,x,top+i*lineHeight));
         ctx.strokeStyle=fillPaint;
-        ctx.lineWidth=Math.max(1.5,size*0.05);
+        ctx.lineWidth=Math.max(1,size*0.015);
         lines.forEach((line,i)=>ctx.strokeText(line,x,top+i*lineHeight));
       }else{
         ctx.shadowColor=darkOutline?'rgba(0,0,0,0.68)':'rgba(255,255,255,0.5)';

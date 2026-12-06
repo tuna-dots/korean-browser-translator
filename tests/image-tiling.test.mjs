@@ -142,7 +142,7 @@ test('image typeset preserves valid Korean regions when copyright footer stays E
     assert.equal(result.regions[0].translation, '마법소녀 헤비 캘리버');
     assert.equal(result.translation, '마법소녀 헤비 캘리버');
   } finally {
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
   }
 });
 
@@ -232,6 +232,57 @@ test('dedicated imageProvider/imageModel overrides text provider and editImageRe
     const recoveredImgRes = await service.dispatch({ action: 'image', dataUrl: 'data:image/png;base64,iVBORw0KGgo=', typeset: true });
     assert.equal(recoveredImgRes.model, 'gemini-3.8-flash');
   } finally {
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('imageSplitTranslate extracts text via local Vision (stripping <think>) and translates via main text provider', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'kbt-split-'));
+  const calls = [];
+  const fetcher = async (url, options = {}) => {
+    calls.push(String(url));
+    if (String(url).includes('127.0.0.1:11434/api/chat')) {
+      const body = JSON.parse(options.body);
+      assert.equal(body.think, false);
+      assert.equal(body.model, 'qwen3-vl:8b');
+      const ndjson = JSON.stringify({
+        message: {
+          content: '<think>checking manga cover</think>{"original":"ネル!!\\nマイクロビキニ","source_language":"ja","regions":[{"box":[685,22,285,488],"original":"ネル!!","align":"center","color":"#ffffff"},{"box":[48,360,295,588],"original":"マイクロビキニ","align":"center","color":"#ff3377"}]}',
+        },
+        done: true,
+      }) + '\n';
+      return new Response(ndjson, { status: 200, headers: { 'content-type': 'application/x-ndjson' } });
+    }
+    if (String(url).includes('api.openai.com/v1/responses')) {
+      return sseJson({ translations: [[0, 'ja', '네루!!'], [1, 'ja', '마이크로 비키니']] });
+    }
+    throw new Error('Unexpected URL: ' + url);
+  };
+  try {
+    const service = new Service(dir, () => {}, { vault: new Vault(dir, memCrypto()), fetcher });
+    await service.init();
+    await service.dispatch({ action: 'setProviderKey', provider: 'openai_api', apiKey: 'sk-test-main' });
+    await service.dispatch({
+      action: 'settings',
+      settings: {
+        provider: 'openai_api',
+        model: 'gpt-4.1-mini',
+        imageProvider: 'local_llm',
+        imageModel: 'qwen3-vl:8b',
+        imageSplitTranslate: true,
+        localInpaintEnabled: true,
+        localInpaintEndpoint: 'http://127.0.0.1:18180',
+        enabled: true,
+      },
+    });
+    const res = await service.dispatch({ action: 'image', dataUrl: 'data:image/png;base64,iVBORw0KGgo=', typeset: true });
+    assert.equal(res.mode, 'vision_split');
+    assert.equal(res.regions.length, 2);
+    assert.equal(res.regions[0].translation, '네루!!');
+    assert.equal(res.regions[1].translation, '마이크로 비키니');
+    assert.ok(calls.some(u => u.includes('127.0.0.1:11434/api/chat')));
+    assert.ok(calls.some(u => u.includes('api.openai.com/v1/responses')));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
   }
 });

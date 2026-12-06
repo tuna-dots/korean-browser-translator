@@ -2,7 +2,7 @@ import {normalizeDomains} from './auto-sites.mjs';
 import {isStandaloneNickname,readableText} from './non-prose.mjs';
 import {TARGET_LANGUAGES} from './target-language.mjs';
 import {PROVIDER_IDS,CLI_PRESETS,normalizeEndpoint} from './providers.mjs';
-export const VERSION = '1.3.7';
+export const VERSION = '1.4.0';
 export const HOST = 'com.local.korean_translator';
 export const DEFAULTS = Object.freeze({
   enabled: true, youtube: true, x: true, autoExpandText: false, autoExpandReplies: false, autoDomains: [], targetLanguage: 'ko',
@@ -12,7 +12,7 @@ export const DEFAULTS = Object.freeze({
   reasoningEffort: 'default',
   batchSize: 12, requestsPerMinute: 12, maxQueue: 120, maxConcurrent: 2,
   requestsPerMinuteUnlimited: false, batchSizeUnlimited: false, maxQueueUnlimited: false, maxConcurrentUnlimited: false,
-  imageMode: 'vision', imageTiling: true, imageQuality: 'balanced', imageProvider: 'same', imageModel: '', imageEditMode: 'canvas', imageEditProvider: 'auto', imageEditModel: '', ocrLanguage: '', showOriginal: true, style: 'default', fontSize: 16
+  imageMode: 'vision', imageTiling: true, imageQuality: 'balanced', imageProvider: 'same', imageModel: '', imageSplitTranslate: false, localInpaintEnabled: false, localInpaintEndpoint: 'http://127.0.0.1:18180', imageEditMode: 'canvas', imageEditProvider: 'auto', imageEditModel: '', ocrLanguage: '', showOriginal: true, style: 'default', fontSize: 16
 });
 export const LIMITS = Object.freeze({ text: 6000, batch: 24, input: 16000, imageBytes: 3 * 1024 * 1024, output: 120000 });
 export const COMPOSER_GUIDANCE_LIMIT = 600;
@@ -117,7 +117,7 @@ export function validateSettings(value) {
     if (!['default','faithful','community'].includes(value.style)) throw new AppError('invalid_settings', '문체 설정이 올바르지 않습니다.');
     out.style = value.style;
   }
-  for (const key of ['enabled', 'youtube', 'x', 'autoExpandText', 'autoExpandReplies', 'showOriginal', 'imageTiling', 'requestsPerMinuteUnlimited','batchSizeUnlimited','maxQueueUnlimited','maxConcurrentUnlimited']) if (key in value) {
+  for (const key of ['enabled', 'youtube', 'x', 'autoExpandText', 'autoExpandReplies', 'showOriginal', 'imageTiling', 'imageSplitTranslate', 'localInpaintEnabled', 'requestsPerMinuteUnlimited','batchSizeUnlimited','maxQueueUnlimited','maxConcurrentUnlimited']) if (key in value) {
     if (typeof value[key] !== 'boolean') throw new AppError('invalid_settings', '설정 값이 올바르지 않습니다.');
     out[key] = value[key];
   }
@@ -144,6 +144,13 @@ export function validateSettings(value) {
   if ('imageModel' in value) {
     if (typeof value.imageModel !== 'string' || value.imageModel.length > 150) throw new AppError('invalid_settings', '이미지 인식 모델 ID가 올바르지 않습니다.');
     out.imageModel = value.imageModel.trim();
+  }
+  if ('localInpaintEndpoint' in value) {
+    const ep = String(value.localInpaintEndpoint ?? '').trim().replace(/\/+$/, '');
+    if (ep && !/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/i.test(ep)) {
+      throw new AppError('invalid_settings', '로컬 배경 복원 서버 주소는 127.0.0.1 또는 localhost만 허용됩니다.');
+    }
+    out.localInpaintEndpoint = ep || 'http://127.0.0.1:18180';
   }
   if ('imageEditMode' in value) {
     if (!['canvas', 'hybrid', 'hybrid_styled', 'all_ai', 'all_ai_styled'].includes(value.imageEditMode)) throw new AppError('invalid_settings', '이미지 식질 방식 설정이 올바르지 않습니다.');

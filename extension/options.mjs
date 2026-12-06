@@ -24,11 +24,33 @@ const examples = {
   faithful: '이번 방송은 정말 멋졌어요. 다음 방송이 무척 기다려져요!',
   community: '이번 방송 ㄹㅇ 좋았다. 다음 방송 벌써 기다려짐!',
 };
+async function checkLocalInpaintStatus() {
+  const note = $('local-inpaint-note');
+  const badge = $('image-edit-key-badge');
+  try {
+    const info = await host('localInpaintStatus');
+    if (info?.running) {
+      if (note) note.textContent = `실행 중 (${info.provider || 'GPU'} · ${info.model || 'LaMa'}) · 비용 0원 · 무검열`;
+      if (badge) { badge.textContent = `로컬 GPU 준비됨 (${info.provider || 'LaMa'})`; badge.dataset.state = 'running'; }
+    } else if (info?.installed) {
+      if (note) note.textContent = '설치됨 (이미지 번역 시 자동으로 로컬 GPU 서버가 켜집니다 · 비용 0원)';
+      if (badge) { badge.textContent = '로컬 GPU 설치됨 (자동 실행)'; badge.dataset.state = 'running'; }
+    } else {
+      if (note) note.textContent = '로컬 GPU LaMa 미설치 (기본 로컬 캔버스 식질로 동작합니다 · 비용 0원)';
+      if (badge) { badge.textContent = '로컬 캔버스 식질 (추가 비용 0원)'; badge.dataset.state = 'running'; }
+    }
+  } catch {}
+}
+
 function updateImageEditUI() {
   const badgeEl = $('image-edit-key-badge');
   if (!badgeEl) return;
-  badgeEl.textContent = '로컬 캔버스 식질 (추가 비용 0원)';
-  badgeEl.dataset.state = 'running';
+  if ($('localInpaintEnabled')?.checked) {
+    void checkLocalInpaintStatus();
+  } else {
+    badgeEl.textContent = '로컬 캔버스 식질 (추가 비용 0원)';
+    badgeEl.dataset.state = 'running';
+  }
 }
 
 async function loadImageModels(refresh = false) {
@@ -423,6 +445,14 @@ $('refresh-image-models')?.addEventListener('click', () => action($('refresh-ima
   await loadImageModels(true);
   feedback('이미지 인식 모델 목록을 새로고침했습니다.');
 }));
+$('check-local-inpaint')?.addEventListener('click', () => action($('check-local-inpaint'), async () => {
+  await checkLocalInpaintStatus();
+  feedback('로컬 GPU 배경 복원 엔진 상태를 확인했습니다.');
+}));
+$('localInpaintEnabled')?.addEventListener('change', () => {
+  updateImageEditUI();
+  setDirty(true);
+});
 $('reasoningEffort').addEventListener('change', () => fillReasoning($('model').value));
 
 $('save').onclick = () => action($('save'), async () => {

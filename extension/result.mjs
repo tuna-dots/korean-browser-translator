@@ -2,6 +2,7 @@ import{rpc}from './rpc.mjs';
 import{languageBadge}from './language-badge.mjs';
 import{imageFrom,prepareImage,sliceImageTiles,mergeTileRegions,dedupeRegions}from './image-utils.mjs';
 import{TypesetEditor,EDITOR_CSS}from './typeset-editor.mjs';
+import{planLocalInpaintCrops}from './typesetter.mjs';
 import{requireTarget,targetName}from '../shared/target-language.mjs';
 export {prepareImage} from './image-utils.mjs';
 const $=id=>document.getElementById(id);let dataUrl='';let sourceImage=null;
@@ -41,6 +42,16 @@ async function translateImage(retryToken){if(!dataUrl||$('translate').disabled)r
     result=mergeTileRegions(tileResults,img.naturalWidth||img.width,img.naturalHeight||img.height);
   }
   if(result.regions?.length>1)result.regions=dedupeRegions(result.regions);
+  if($('typeset').checked&&result.regions?.length&&settings.settings?.localInpaintEnabled===true){
+    const crops=planLocalInpaintCrops(document,img,result.regions);
+    for(let i=0;i<crops.length;i++){
+      startResultTicker(`로컬 GPU 배경 복원 중… (${i+1}/${crops.length})`);
+      try{
+        const cleaned=await rpc('RESULT_LOCAL_INPAINT',{dataUrl:crops[i].dataUrl,boxFrac:crops[i].boxFrac});
+        if(cleaned?.dataUrl){crops[i].region.aiPatchImage=await imageFrom(cleaned.dataUrl);crops[i].region.aiCropBox=crops[i].cropBox;crops[i].region.aiPatchSubRect=crops[i].patchSubRect;crops[i].region.aiPatchMode='clean_plate';}
+      }catch{}
+    }
+  }
   stopResultTicker();
   await show(result);
   feedback($('typeset').checked?'이미지 번역·식질을 완료했습니다. 아래에서 보정하고 PNG로 저장할 수 있습니다.':'이미지 번역을 완료했습니다.');

@@ -85,6 +85,8 @@ export class Service {
       case 'translateComposer': return this.api.translateComposer(message.text,message.target,message);
       case 'image': {const result=await this.api.image(message.dataUrl,message.typeset===true,phase=>{if(message.streamId)this.notify({type:'translation_progress',streamId:message.streamId,phase});});this.notify({type:'capabilities'});return result;}
       case 'editImageRegion': return this.api.editImageRegion({dataUrl:message.dataUrl,original:message.original,translation:message.translation,targetLanguage:message.targetLanguage,styleMode:message.styleMode});
+      case 'localInpaintStatus': return this.api.localInpaintStatus();
+      case 'localInpaint': return this.api.localInpaint({dataUrl:message.dataUrl,boxFrac:message.boxFrac});
       case 'ocrLanguages': return runPowerShell('ocr.ps1',{operation:'languages'});
       case 'ocr': {
         const onActivity=phase=>{if(message.streamId)this.notify({type:'translation_progress',streamId:message.streamId,phase});};onActivity('queued');

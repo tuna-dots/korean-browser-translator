@@ -19,7 +19,7 @@
       <div class="topbar-meta">
         <span id="active-provider-pill" class="tag">ChatGPT 로그인</span>
         <span id="running" class="tag" data-state="paused">확인 중</span>
-        <span id="app-version" class="tag">v1.3.7</span>
+        <span id="app-version" class="tag">v1.4.0</span>
       </div>
     </header>
 
@@ -424,8 +424,27 @@
               </div>
             </div>
 
+            <div class="check-list field">
+              <label class="check"><input id="imageSplitTranslate" type="checkbox"><span>원문·좌표만 인식 후 기본 번역기(ChatGPT 등)로 고품질 번역 (2단계 분리 · 추천)</span></label>
+            </div>
+            <small>이미지 인식 공급자를 ‘로컬 LLM (Ollama · qwen3-vl:8b)’으로 두고 이 옵션을 켜면, 이미지는 PC 밖으로 나가지 않아 무검열·0원으로 인식되고 추출된 텍스트만 ChatGPT 로그인으로 자연스럽게 번역됩니다.</small>
+
+            <div class="check-list field">
+              <label class="check"><input id="localInpaintEnabled" type="checkbox"><span>로컬 GPU 배경 복원(LaMa) 사용 · 비용 0원 · 무검열</span></label>
+            </div>
+            <div class="pair field">
+              <div>
+                <label for="localInpaintEndpoint">로컬 배경 복원 서버 주소</label>
+                <input id="localInpaintEndpoint" type="text" placeholder="http://127.0.0.1:18180">
+                <small id="local-inpaint-note">복잡한 표지·그림 위 원문 글자만 PC 그래픽카드로 지우고 원본 그림을 그대로 유지합니다.</small>
+              </div>
+              <div style="display:flex;align-items:flex-end;">
+                <button id="check-local-inpaint" class="subtle" type="button" style="width:100%;">로컬 GPU 엔진 상태 확인</button>
+              </div>
+            </div>
+
             <div class="note-box field">
-              <small><strong>비용 안전 모드 적용:</strong> 모든 이미지 식질은 기기 내 <strong>로컬 캔버스 엔진</strong>(말풍선 자동 복원 + 표지 세로쓰기·팝아트 스타일)으로만 렌더링되며, 고비용 유료 AI 이미지 생성 API를 호출하지 않습니다.</small>
+              <small><strong>비용 안전 모드 적용:</strong> 유료 AI 이미지 생성 API를 호출하지 않습니다. 말풍선은 0ms 캔버스 복원, 복잡한 표지는 로컬 GPU(LaMa) 또는 로컬 캔버스 엔진으로만 처리합니다.</small>
             </div>
 
             <div class="subpanel field">

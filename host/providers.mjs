@@ -199,14 +199,14 @@ async function readClaudeStream(response, onDelta = () => {}, onActivity = () =>
 }
 
 export function extractJsonPayload(raw) {
-  const trimmed = String(raw ?? '').trim();
-  if (!trimmed) return '';
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const cleaned = String(raw ?? '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  if (!cleaned) return '';
+  const fenced = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenced) return fenced[1].trim();
-  const start = trimmed.indexOf('{');
-  const end = trimmed.lastIndexOf('}');
-  if (start !== -1 && end > start) return trimmed.slice(start, end + 1);
-  return trimmed;
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start !== -1 && end > start) return cleaned.slice(start, end + 1);
+  return cleaned;
 }
 
 function whereCommand(name) {
@@ -393,7 +393,8 @@ export async function requestProvider({
   content, instructions, reasoningEffort, format, signal, onDelta = () => {}, onActivity = () => {},
   fetcher = fetch, cliRunner = defaultCliRunner, completeOpenAIResponse,
 }) {
-  const requestSignal = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(90000)]);
+  const timeoutMs = provider === 'local_llm' ? 180000 : 90000;
+  const requestSignal = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(timeoutMs)]);
   const { text: userText, images } = splitContent(content);
 
   if (provider === 'openai_api') {
@@ -441,6 +442,107 @@ export async function requestProvider({
     const isLocal = provider === 'local_llm';
     if (!isLocal && !apiKey) throw new AppError('not_connected', '설정에서 Grok (xAI) API 키를 입력해 주세요.');
     const base = isLocal ? normalizeEndpoint(localEndpoint || 'http://127.0.0.1:11434/v1') : GROK_BASE;
+    const isOllama = isLocal && /^https?:\/\/(?:127\.0\.0\.1|localhost):11434(?:\/|$)/i.test(base);
+    if (isOllama && process.platform === 'win32' && fetcher === fetch) {
+      // Auto-start local Ollama daemon if user hasn't opened it after a reboot.
+      const origin = new URL(base).origin;
+      const alive = await fetcher(`${origin}/api/tags`, { signal: AbortSignal.timeout(1200) }).then(r => r.ok).catch(() => false);
+      if (!alive) {
+        const localAppData = process.env.LOCALAPPDATA || '';
+        const ollamaExe = localAppData ? path.join(localAppData, 'Programs', 'Ollama', 'ollama.exe') : '';
+        if (ollamaExe) {
+          const exists = await fs.access(ollamaExe).then(() => true).catch(() => false);
+          if (exists) {
+            try {
+              const child = spawn(ollamaExe, ['serve'], { detached: true, windowsHide: true, stdio: 'ignore' });
+              child.unref();
+              for (let i = 0; i < 12; i++) {
+                await new Promise(r => setTimeout(r, 400));
+                if (await fetcher(`${origin}/api/tags`, { signal: AbortSignal.timeout(1000) }).then(r => r.ok).catch(() => false)) break;
+              }
+            } catch {}
+          }
+        }
+      }
+    }
+    if (isOllama) {
+      // Use Ollama native /api/chat with think:false & num_ctx:8192 so Qwen3-VL / reasoning models return fast JSON instead of burning all tokens thinking.
+      const origin = new URL(base).origin;
+      const userMsg = { role: 'user', content: userText };
+      if (images.length) userMsg.images = images.map(url => parseDataUrl(url).base64);
+      const body = {
+        model,
+        stream: true,
+        think: false,
+        format: 'json',
+        options: { num_ctx: 8192, temperature: 0.1 },
+        messages: [
+          { role: 'system', content: instructions },
+          userMsg,
+        ],
+      };
+      const headers = { 'Content-Type': 'application/json' };
+      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+      onActivity('sent');
+      let response = null;
+      try {
+        response = await checkedFetch(`${origin}/api/chat`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+          signal: requestSignal,
+        }, fetcher);
+      } catch (err) {
+        if (err instanceof AppError && (err.code === 'network_error' || err.code === 'model_not_found' || err.details?.status === 404)) {
+          response = null;
+        } else throw err;
+      }
+      if (response) {
+        const contentType = response.headers?.get?.('content-type') ?? '';
+        if (contentType.includes('application/json') && !contentType.includes('ndjson')) {
+          const rawText = await response.text();
+          let text = '';
+          for (const line of rawText.split(/\r?\n/)) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            try {
+              const parsed = JSON.parse(trimmed);
+              if (parsed?.error) throw new AppError('response_failed', `Ollama 오류: ${parsed.error}`);
+              const chunk = parsed?.message?.content;
+              if (typeof chunk === 'string' && chunk) text += chunk;
+            } catch (e) { if (e instanceof AppError) throw e; }
+          }
+          if (!text.trim()) throw new AppError('output_invalid', '로컬 모델 응답이 비어 있습니다.');
+          onActivity('receiving');
+          onDelta(text);
+          return text;
+        }
+        const decoder = new TextDecoder();
+        let buf = '';
+        let text = '';
+        for await (const chunk of response.body) {
+          buf += decoder.decode(chunk, { stream: true });
+          let nl;
+          while ((nl = buf.indexOf('\n')) !== -1) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (!line) continue;
+            let parsed;
+            try { parsed = JSON.parse(line); } catch { continue; }
+            if (parsed?.error) throw new AppError('response_failed', `Ollama 오류: ${parsed.error}`);
+            const piece = parsed?.message?.content;
+            if (typeof piece === 'string' && piece) {
+              onActivity('receiving');
+              text += piece;
+              if (text.length > LIMITS.output) throw new AppError('output_limit', '번역 응답이 너무 깁니다.');
+              onDelta(piece);
+            }
+          }
+        }
+        if (!text.trim()) throw new AppError('output_invalid', '로컬 모델 응답이 비어 있습니다.');
+        return text;
+      }
+    }
     const messageContent = images.length
       ? [{ type: 'text', text: userText }, ...images.map(url => ({ type: 'image_url', image_url: { url } }))]
       : userText;

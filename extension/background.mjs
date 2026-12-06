@@ -197,7 +197,7 @@ async function handle(message,sender,retry=false,task) {
       let payload={};
       if(message.action==='settings')payload={settings:validateSettings(message.settings)};
       if(['login','switchAccount','logout'].includes(message.action)) {if(message.accountId!==undefined&&(typeof message.accountId!=='string'||message.accountId.length>100))throw new AppError('invalid_input','계정 값이 올바르지 않습니다.');payload={accountId:message.accountId??''};}
-      if(message.action==='models')payload={refresh:message.refresh===true};
+      if(message.action==='models')payload={refresh:message.refresh===true,...(typeof message.provider==='string'&&message.provider?{provider:message.provider}:{}),...(message.includeImageModels===true?{includeImageModels:true}:{})};
       if(message.action==='setProviderKey'){
         if(!['openai_api','gemini_api','grok_api','claude_api','local_llm'].includes(message.provider)||typeof message.apiKey!=='string'||message.apiKey.length>4096||/[\u0000-\u001f\u007f-\u009f]/u.test(message.apiKey))throw new AppError('invalid_input','공급자 API 키 형식이 올바르지 않습니다.');
         payload={provider:message.provider,apiKey:message.apiKey};

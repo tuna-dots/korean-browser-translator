@@ -281,7 +281,7 @@ export async function defaultCliRunner({ executable, args, prompt, signal }) {
   });
 }
 
-export async function listProviderModels(provider, { apiKey = '', localEndpoint = '', cliPreset = 'codex', fetcher = fetch } = {}) {
+export async function listProviderModels(provider, { apiKey = '', localEndpoint = '', cliPreset = 'codex', includeImageModels = false, fetcher = fetch } = {}) {
   if (provider === 'openai_api') {
     if (!apiKey) throw new AppError('not_connected', '설정에서 OpenAI API 키를 입력해 주세요.');
     const value = await (await checkedFetch(`${OPENAI_BASE}/models`, { headers: { Authorization: `Bearer ${apiKey}` } }, fetcher)).json();
@@ -289,7 +289,7 @@ export async function listProviderModels(provider, { apiKey = '', localEndpoint 
     const seen = new Set();
     const models = list
       .map(m => m?.id)
-      .filter(id => typeof id === 'string' && /^(?:gpt-|o[1-9]|chatgpt-)/i.test(id) && !/(?:audio|realtime|transcribe|tts|whisper|embedding|moderation|image|sora|search)/i.test(id) && !seen.has(id) && seen.add(id))
+      .filter(id => typeof id === 'string' && /^(?:gpt-|o[1-9]|chatgpt-)/i.test(id) && !(includeImageModels ? /(?:audio|realtime|transcribe|tts|whisper|embedding|moderation|sora|search)/i : /(?:audio|realtime|transcribe|tts|whisper|embedding|moderation|image|sora|search)/i).test(id) && !seen.has(id) && seen.add(id))
       .sort((a, b) => a.localeCompare(b))
       .map(id => normalizeModelItem(id, id));
     return models.length ? models : [normalizeModelItem('gpt-4.1-mini', 'gpt-4.1-mini'), normalizeModelItem('gpt-4.1', 'gpt-4.1')];
@@ -304,7 +304,7 @@ export async function listProviderModels(provider, { apiKey = '', localEndpoint 
       .map(m => ({ slug: String(m.name ?? '').replace(/^models\//, ''), display_name: m.displayName || String(m.name ?? '').replace(/^models\//, '') }))
       .filter(m => m.slug && !/(?:embedding|aqa|imagen|veo|tts)/i.test(m.slug) && !seen.has(m.slug) && seen.add(m.slug))
       .map(m => normalizeModelItem(m.slug, m.display_name));
-    return models.length ? models : [normalizeModelItem('gemini-2.5-flash', 'Gemini 2.5 Flash'), normalizeModelItem('gemini-2.5-pro', 'Gemini 2.5 Pro')];
+    return models.length ? models : [normalizeModelItem('gemini-3.8-flash', 'Gemini 3.8 Flash'), normalizeModelItem('gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite')];
   }
   if (provider === 'grok_api') {
     if (!apiKey) throw new AppError('not_connected', '설정에서 Grok (xAI) API 키를 입력해 주세요.');
@@ -490,8 +490,51 @@ export async function requestProvider({
 
 export const IMAGE_EDIT_DEFAULTS = Object.freeze({
   openai_api: 'gpt-image-1',
-  gemini_api: 'gemini-2.5-flash-image',
+  gemini_api: 'gemini-3.1-flash-image-preview',
 });
+
+export function pickLiveProviderModel(provider, models = [], kind = 'vision') {
+  const slugs = models.map(m => m?.slug).filter(Boolean);
+  if (!slugs.length) return '';
+  if (kind === 'image_edit') {
+    if (provider === 'gemini_api') {
+      const imageModels = slugs.filter(s => /(?:image|nano-banana)/i.test(s) && !/imagen/i.test(s));
+      const preferred = imageModels.find(s => /3\.\d.*flash.*image|nano-banana-2/i.test(s))
+        ?? imageModels.find(s => /flash.*image/i.test(s))
+        ?? imageModels.find(s => /pro.*image/i.test(s))
+        ?? imageModels[0];
+      return preferred ?? '';
+    }
+    if (provider === 'openai_api') {
+      const imageModels = slugs.filter(s => /^gpt-image-/i.test(s));
+      return imageModels.find(s => /^gpt-image-1(?:\.5)?$/i.test(s)) ?? imageModels[0] ?? '';
+    }
+    return '';
+  }
+  if (provider === 'gemini_api') {
+    const textModels = slugs.filter(s => !/(?:image|nano-banana|tts|audio|live|robotics|computer-use|deep-research|embedding)/i.test(s));
+    const scored = [
+      s => /^gemini-flash-latest$/i.test(s),
+      s => /^gemini-4-hydrogen$/i.test(s),
+      s => /^gemini-3\.8-flash$/i.test(s),
+      s => /^gemini-3\.\d+-flash$/i.test(s),
+      s => /^gemini-3-flash/i.test(s),
+      s => /^gemini-.*flash(?!-lite)/i.test(s),
+      s => /^gemini-.*flash/i.test(s),
+      s => /^gemini-/i.test(s),
+    ];
+    for (const test of scored) {
+      const hit = textModels.find(test);
+      if (hit) return hit;
+    }
+    return textModels[0] ?? slugs[0];
+  }
+  if (provider === 'openai_api') {
+    const textModels = slugs.filter(s => !/image/i.test(s));
+    return textModels.find(s => /^gpt-4\.1-mini$/i.test(s)) ?? textModels.find(s => /^gpt-4\.1$/i.test(s)) ?? textModels.find(s => /^gpt-4o/i.test(s)) ?? textModels[0] ?? '';
+  }
+  return slugs[0];
+}
 
 export async function requestImageEdit({
   provider,

@@ -10,7 +10,7 @@ import {TARGET_LANGUAGES,targetMissing,requireTarget,targetInstruction,targetMat
 import {restoreMissingEmoji} from '../shared/non-prose.mjs';
 import {validateReasoning} from '../shared/reasoning.mjs';
 import {TRANSLATION_FORMAT,IMAGE_TEXT_FORMAT,IMAGE_TYPESET_FORMAT,formatUnsupported} from './translation-format.mjs';
-import {listProviderModels,requestProvider,requestImageEdit,IMAGE_EDIT_DEFAULTS} from './providers.mjs';
+import {listProviderModels,requestProvider,requestImageEdit,IMAGE_EDIT_DEFAULTS,pickLiveProviderModel} from './providers.mjs';
 import {KEY_PROVIDERS,providerInfo,isCompatibleProviderModel} from '../shared/providers.mjs';
 
 const longLetterRun = /(\p{Letter})\1{11,}/gu;
@@ -107,11 +107,11 @@ function preserveTarget(original,item,target='ko'){
 }
 export class TranslationAPI {
   constructor(vault, auth, scheduler, fetcher = fetch, cliRunner) { this.vault = vault; this.auth = auth; this.scheduler = scheduler; this.fetcher = fetcher; this.cliRunner = cliRunner; this.catalog = new Map(); this.catalogRequests=new Map();this.catalogEpoch=0; this.cache = new Map(); this.inflight = new Map(); this.progress=new Map();this.vision = new Map();this.formats=new Map(); }
-  async models(refresh = false, account = null) {
+  async models(refresh = false, account = null, overrideProvider = '', includeImageModels = false) {
     const settings = await this.vault.settings();
-    const provider = settings.provider ?? 'chatgpt_oauth';
+    const provider = overrideProvider || (settings.provider ?? 'chatgpt_oauth');
     if (provider !== 'chatgpt_oauth') {
-      const cacheKey = `${provider}:${settings.localEndpoint ?? ''}:${settings.cliPreset ?? ''}`;
+      const cacheKey = `${provider}:${includeImageModels ? 'img' : 'txt'}:${settings.localEndpoint ?? ''}:${settings.cliPreset ?? ''}`;
       const cached = this.catalog.get(cacheKey);
       if (!refresh && cached && Date.now() - cached.at < 300000) return cached.models.map(m => ({ ...m, image: this.vision.get(`${provider}:${m.slug}`) ?? 'unverified' }));
       const existing = this.catalogRequests.get(cacheKey);
@@ -119,7 +119,7 @@ export class TranslationAPI {
       const epoch = this.catalogEpoch;
       const work = (async () => {
         const apiKey = KEY_PROVIDERS.includes(provider) ? await this.vault.getProviderKey(provider) : '';
-        const listed = await listProviderModels(provider, { apiKey, localEndpoint: settings.localEndpoint, cliPreset: settings.cliPreset, fetcher: this.fetcher });
+        const listed = await listProviderModels(provider, { apiKey, localEndpoint: settings.localEndpoint, cliPreset: settings.cliPreset, includeImageModels, fetcher: this.fetcher });
         if (epoch !== this.catalogEpoch) throw new AppError('cancelled', '공급자 또는 번역 설정이 변경되어 모델 확인을 취소했습니다.');
         const models = listed.map(m => ({ ...m, image: this.vision.get(`${provider}:${m.slug}`) ?? 'unverified' }));
         this.catalog.set(cacheKey, { at: Date.now(), models });
@@ -202,7 +202,7 @@ function resolveImageModelFor(settings, provider) {
       ? (currentSettings.imageProvider && currentSettings.imageProvider !== 'same' ? currentSettings.imageProvider : (currentSettings.provider ?? 'chatgpt_oauth'))
       : (currentSettings.provider ?? 'chatgpt_oauth');
     const activeModel = context.isImageOverride
-      ? resolveImageModelFor(currentSettings, activeProvider)
+      ? context.model
       : currentSettings.model;
     if (provider !== 'chatgpt_oauth') {
       if (signal.aborted || activeProvider !== provider || activeModel !== context.model || currentSettings.style !== context.style || (currentSettings.targetLanguage ?? 'ko') !== (context.targetLanguage ?? 'ko')) {
@@ -457,11 +457,16 @@ function resolveImageModelFor(settings, provider) {
     const info = providerInfo(provider);
     const apiKey = KEY_PROVIDERS.includes(provider) ? await this.vault.getProviderKey(provider) : '';
     if (info.auth === 'api_key' && !apiKey) throw new AppError('not_connected', `이미지 인식 공급자(${info.name})의 API 키를 ‘연결 · 공급자’ 탭에서 먼저 저장해 주세요.`);
-    const chosen = (overrideModel && isCompatibleProviderModel(provider, overrideModel))
+    let chosen = (overrideModel && isCompatibleProviderModel(provider, overrideModel))
       ? overrideModel
       : (settings.providerModels?.[provider] && isCompatibleProviderModel(provider, settings.providerModels[provider]))
       ? settings.providerModels[provider]
-      : (info.defaultModel || (isCompatibleProviderModel(provider, settings.model) ? settings.model : ''));
+      : '';
+    if (!chosen && ['gemini_api', 'openai_api', 'grok_api', 'claude_api', 'local_llm'].includes(provider)) {
+      const liveModels = await this.models(false, null, provider, false).catch(() => []);
+      chosen = pickLiveProviderModel(provider, liveModels, 'vision');
+    }
+    if (!chosen) chosen = info.defaultModel || (isCompatibleProviderModel(provider, settings.model) ? settings.model : '');
     if (provider !== 'cli' && !chosen) throw new AppError('model_missing', `이미지 인식 공급자(${info.name})의 모델을 선택하거나 입력해 주세요.`);
     const reasoningEffort = info.supportsReasoning ? validateReasoning(chosen, settings.reasoningEffort ?? 'default') : 'default';
     return {
@@ -504,19 +509,47 @@ function resolveImageModelFor(settings, provider) {
       throw new AppError('not_connected', `이미지 편집 전용 공급자(${name})의 API 키를 ‘연결 · 공급자’ 탭에서 저장해 주세요.`);
     }
     const rawEditModel = (settings.imageEditModel ?? '').trim();
-    const model = (rawEditModel && isCompatibleProviderModel(provider, rawEditModel)) ? rawEditModel : IMAGE_EDIT_DEFAULTS[provider];
-    return this.scheduler.enqueue(signal => requestImageEdit({
-      provider,
-      model,
-      apiKey,
-      dataUrl,
-      original: String(original ?? ''),
-      translation: translation.trim(),
-      targetLanguage: targetLanguage || settings.targetLanguage || 'ko',
-      quality: settings.imageQuality ?? 'balanced',
-      signal,
-      fetcher: this.fetcher,
-    }));
+    let model = (rawEditModel && isCompatibleProviderModel(provider, rawEditModel)) ? rawEditModel : '';
+    if (!model) {
+      const liveModels = await this.models(false, null, provider, true).catch(() => []);
+      model = pickLiveProviderModel(provider, liveModels, 'image_edit') || IMAGE_EDIT_DEFAULTS[provider];
+    }
+    return this.scheduler.enqueue(async signal => {
+      try {
+        return await requestImageEdit({
+          provider,
+          model,
+          apiKey,
+          dataUrl,
+          original: String(original ?? ''),
+          translation: translation.trim(),
+          targetLanguage: targetLanguage || settings.targetLanguage || 'ko',
+          quality: settings.imageQuality ?? 'balanced',
+          signal,
+          fetcher: this.fetcher,
+        });
+      } catch (err) {
+        if (!rawEditModel && err instanceof AppError && (err.code === 'model_not_found' || err.details?.status === 404)) {
+          const refreshed = await this.models(true, null, provider, true).catch(() => []);
+          const fallback = pickLiveProviderModel(provider, refreshed, 'image_edit');
+          if (fallback && fallback !== model) {
+            return await requestImageEdit({
+              provider,
+              model: fallback,
+              apiKey,
+              dataUrl,
+              original: String(original ?? ''),
+              translation: translation.trim(),
+              targetLanguage: targetLanguage || settings.targetLanguage || 'ko',
+              quality: settings.imageQuality ?? 'balanced',
+              signal,
+              fetcher: this.fetcher,
+            });
+          }
+        }
+        throw err;
+      }
+    });
   }
   async image(dataUrl,typeset=false,onActivity=()=>{}) {
     if (typeof dataUrl !== 'string' || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(dataUrl) || dataUrl.length > LIMITS.imageBytes*4/3+100) throw new AppError('invalid_image', 'PNG/JPEG 이미지는 3MB까지 인식할 수 있습니다.');
@@ -553,6 +586,15 @@ function resolveImageModelFor(settings, provider) {
       try { result = await runImage(''); }
       catch (err) {
         if (['translation_format', 'image_layout'].includes(err.code)) result = await runImage('format');
+        else if (context.isImageOverride && err instanceof AppError && (err.code === 'model_not_found' || err.details?.status === 404)) {
+          // If the chosen/default model retired on the provider API, fetch the live model list once and retry with an active model.
+          const liveModels = await this.models(true, null, provider, false).catch(() => []);
+          const fallbackModel = pickLiveProviderModel(provider, liveModels, 'vision');
+          if (fallbackModel && fallbackModel !== context.model) {
+            context.model = fallbackModel;
+            result = await runImage('');
+          } else throw err;
+        }
         else throw err;
       }
       if (typeset && (!result.regions || !result.regions.length)) {

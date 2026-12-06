@@ -26,25 +26,26 @@ const examples = {
 };
 const IMAGE_EDIT_PRESETS = {
   gemini_api: [
-    ['', '기본값 · gemini-2.5-flash-image'],
-    ['gemini-2.5-flash-image', 'gemini-2.5-flash-image (Nano Banana · 권장)'],
+    ['', '자동 (활성 이미지 편집 모델 자동 선택)'],
+    ['gemini-3.1-flash-image-preview', 'gemini-3.1-flash-image-preview (Nano Banana · 권장)'],
     ['gemini-3-pro-image-preview', 'gemini-3-pro-image-preview (고화질)'],
-    ['gemini-2.0-flash-exp-image-generation', 'gemini-2.0-flash-exp-image-generation'],
+    ['gemini-3.1-flash-lite-image', 'gemini-3.1-flash-lite-image (빠름)'],
   ],
   openai_api: [
-    ['', '기본값 · gpt-image-1'],
+    ['', '자동 (gpt-image-1 자동 선택)'],
     ['gpt-image-1', 'gpt-image-1 (권장)'],
     ['gpt-image-1-mini', 'gpt-image-1-mini (빠름 · 저렴)'],
     ['gpt-image-1.5', 'gpt-image-1.5 (고품질)'],
   ],
   auto: [
-    ['', '자동 기본 모델 (Gemini/OpenAI 자동)'],
-    ['gemini-2.5-flash-image', 'Gemini · gemini-2.5-flash-image'],
+    ['', '자동 (저장된 Gemini · OpenAI 활성 편집 모델)'],
+    ['gemini-3.1-flash-image-preview', 'Gemini · gemini-3.1-flash-image-preview'],
     ['gemini-3-pro-image-preview', 'Gemini · gemini-3-pro-image-preview'],
     ['gpt-image-1', 'OpenAI · gpt-image-1'],
     ['gpt-image-1-mini', 'OpenAI · gpt-image-1-mini'],
   ],
 };
+let liveImageEditModels = {};
 
 function updateImageEditUI() {
   const providerEl = $('imageEditProvider');
@@ -53,7 +54,10 @@ function updateImageEditUI() {
   const badgeEl = $('image-edit-key-badge');
   if (!providerEl || !presetEl || !modelEl) return;
   const prov = providerEl.value || 'auto';
-  const presets = IMAGE_EDIT_PRESETS[prov] ?? IMAGE_EDIT_PRESETS.auto;
+  const liveList = liveImageEditModels[prov];
+  const presets = liveList?.length
+    ? [['', '자동 (활성 이미지 편집 모델 자동 선택)'], ...liveList.map(m => [m.slug, `${m.display_name}${m.display_name !== m.slug ? ` · ${m.slug}` : ''}`])]
+    : (IMAGE_EDIT_PRESETS[prov] ?? IMAGE_EDIT_PRESETS.auto);
   const currentModel = modelEl.value.trim();
   presetEl.replaceChildren(...presets.map(([val, label]) => new Option(label, val)));
   if (presets.some(([val]) => val === currentModel)) presetEl.value = currentModel;
@@ -74,6 +78,51 @@ function updateImageEditUI() {
       badgeEl.dataset.state = ready.length ? 'running' : 'paused';
     }
   }
+}
+
+async function loadImageModels(refresh = false) {
+  const visionSelect = $('imageModelSelect');
+  const visionNote = $('image-model-note');
+  const imgProv = $('imageProvider')?.value || 'same';
+  const resolvedVisionProv = imgProv === 'same' ? ($('provider')?.value || status?.settings?.provider || 'chatgpt_oauth') : imgProv;
+  if (visionSelect) {
+    try {
+      const { models } = await host('models', { provider: resolvedVisionProv, refresh, includeImageModels: true });
+      const visionList = (models ?? []).filter(m => m.slug && !/(?:image|nano-banana|tts|audio|live|embedding)/i.test(m.slug));
+      visionSelect.replaceChildren(new Option('자동 (활성 최신 모델 자동 선택)', ''));
+      for (const m of visionList) {
+        visionSelect.add(new Option(`${m.display_name}${m.display_name !== m.slug ? ` · ${m.slug}` : ''}`, m.slug));
+      }
+      const cur = $('imageModel')?.value.trim() || '';
+      if (cur && visionList.some(m => m.slug === cur)) visionSelect.value = cur;
+      else visionSelect.value = '';
+      if (visionNote) visionNote.textContent = `${providerInfo(resolvedVisionProv).shortName} 활성 Vision 모델 ${visionList.length}개 확인됨`;
+      // Also cache live image-edit models if this provider supports image editing
+      if (resolvedVisionProv === 'gemini_api' || resolvedVisionProv === 'openai_api') {
+        const editList = (models ?? []).filter(m => /(?:image|nano-banana)/i.test(m.slug));
+        if (editList.length) liveImageEditModels[resolvedVisionProv] = editList;
+      }
+    } catch (e) {
+      if (visionNote) visionNote.textContent = e.message || '이미지 모델 목록을 불러오지 못했습니다.';
+    }
+  }
+  const editProv = $('imageEditProvider')?.value || 'auto';
+  const editTargets = editProv === 'auto'
+    ? ['gemini_api', 'openai_api'].filter(p => status?.providerKeys?.[p]?.configured)
+    : (status?.providerKeys?.[editProv]?.configured ? [editProv] : []);
+  const combined = [];
+  for (const p of editTargets) {
+    try {
+      const { models } = await host('models', { provider: p, refresh, includeImageModels: true });
+      const editList = (models ?? []).filter(m => /(?:image|nano-banana)/i.test(m.slug));
+      if (editList.length) {
+        liveImageEditModels[p] = editList;
+        combined.push(...editList);
+      }
+    } catch {}
+  }
+  if (editProv === 'auto' && combined.length) liveImageEditModels.auto = combined;
+  updateImageEditUI();
 }
 
 function setDirty(flag) {
@@ -384,8 +433,8 @@ $('save-image-key')?.addEventListener('click', () => action($('save-image-key'),
   const state = await host('setProviderKey', { provider: target, apiKey });
   $('imageKeyInput').value = '';
   renderState(state);
-  updateImageEditUI();
-  feedback(`${providerInfo(target).name} 키를 저장했습니다. 기본 텍스트 번역 공급자는 변경되지 않았습니다.`);
+  await loadImageModels(true);
+  feedback(`${providerInfo(target).name} 키를 저장하고 사용 가능한 모델 목록을 불러왔습니다.`);
 }));
 
 $('clear-api-key').onclick = () => action($('clear-api-key'), async () => {
@@ -432,9 +481,22 @@ $('model').addEventListener('change', () => {
   if ($('customModel')) $('customModel').value = '';
   fillReasoning($('model').value, undefined, true);
 });
+$('imageProvider')?.addEventListener('change', () => {
+  setDirty(true);
+  void loadImageModels(true);
+});
+$('imageModelSelect')?.addEventListener('change', () => {
+  if ($('imageModel')) $('imageModel').value = $('imageModelSelect').value;
+  setDirty(true);
+});
+$('refresh-image-models')?.addEventListener('click', () => action($('refresh-image-models'), async () => {
+  await loadImageModels(true);
+  feedback('이미지 인식 및 편집 모델 목록을 새로고침했습니다.');
+}));
 $('imageEditProvider')?.addEventListener('change', () => {
   updateImageEditUI();
   setDirty(true);
+  void loadImageModels(true);
 });
 $('imageEditModelPreset')?.addEventListener('change', () => {
   if ($('imageEditModel')) $('imageEditModel').value = $('imageEditModelPreset').value;
@@ -513,6 +575,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 await refresh(true)
   .then(async () => {
     await loadModels(true).catch(() => {});
+    void loadImageModels(false).catch(() => {});
     if ($('provider').value === 'cli') await detectClis();
   })
   .catch(e => {

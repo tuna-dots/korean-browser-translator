@@ -139,7 +139,18 @@ test('dedicated imageProvider/imageModel overrides text provider and editImageRe
   const seen = [];
   const fetcher = async (url, options = {}) => {
     seen.push({ url: String(url), method: options.method ?? 'GET', isForm: options.body instanceof FormData });
+    if (String(url).includes('generativelanguage.googleapis.com') && String(url).includes('/models?pageSize=')) {
+      return new Response(JSON.stringify({
+        models: [
+          { name: 'models/gemini-3.8-flash', displayName: 'Gemini 3.8 Flash', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-3.1-flash-image-preview', displayName: 'Gemini 3.1 Flash Image', supportedGenerationMethods: ['generateContent'] },
+        ],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
     if (String(url).includes('generativelanguage.googleapis.com') && String(url).includes(':streamGenerateContent')) {
+      if (String(url).includes('gemini-2.5-flash')) {
+        return new Response(JSON.stringify({ error: { code: 404, message: 'models/gemini-2.5-flash is not found' } }), { status: 404, headers: { 'content-type': 'application/json' } });
+      }
       const chunk = `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ original: 'ネル!!', translation: '네루!!', source_language: 'ja', regions: [{ box: [600, 50, 300, 250], original: 'ネル!!', translation: '네루!!', align: 'center', color: '#ffffff' }] }) }] } }] })}\n\n`;
       return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(chunk)); c.close(); } }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
     }
@@ -162,21 +173,21 @@ test('dedicated imageProvider/imageModel overrides text provider and editImageRe
         provider: 'openai_api',
         model: 'gpt-4.1-mini',
         imageProvider: 'gemini_api',
-        imageModel: 'gemini-2.5-flash',
+        imageModel: 'gemini-3.8-flash',
         imageEditMode: 'hybrid',
         imageEditProvider: 'gemini_api',
-        imageEditModel: 'gemini-2.5-flash-image',
+        imageEditModel: 'gemini-3.1-flash-image-preview',
         enabled: true,
       },
     });
     const imgRes = await service.dispatch({ action: 'image', dataUrl: 'data:image/png;base64,iVBORw0KGgo=', typeset: true });
     assert.equal(imgRes.provider, 'gemini_api');
-    assert.equal(imgRes.model, 'gemini-2.5-flash');
+    assert.equal(imgRes.model, 'gemini-3.8-flash');
     assert.equal(imgRes.regions[0].translation, '네루!!');
 
     const gemEdit = await service.dispatch({ action: 'editImageRegion', dataUrl: 'data:image/png;base64,iVBORw0KGgo=', original: 'ネル!!', translation: '네루!!', targetLanguage: 'ko' });
     assert.equal(gemEdit.provider, 'gemini_api');
-    assert.equal(gemEdit.model, 'gemini-2.5-flash-image');
+    assert.equal(gemEdit.model, 'gemini-3.1-flash-image-preview');
     assert.match(gemEdit.dataUrl, /^data:image\/png;base64,/);
 
     await service.dispatch({ action: 'settings', settings: { imageEditProvider: 'openai_api', imageEditModel: 'gpt-image-1', enabled: true } });
@@ -186,13 +197,17 @@ test('dedicated imageProvider/imageModel overrides text provider and editImageRe
     assert.match(oaiEdit.dataUrl, /^data:image\/jpeg;base64,/);
     assert.ok(seen.some(s => s.url.includes('/images/edits') && s.isForm === true));
 
-    // Poisoned cross-provider model in vault.providerModels.gemini_api (e.g. gpt-5.4) must be ignored in favor of gemini-2.5-flash.
+    // Poisoned cross-provider model AND retired 404 model both auto-recover via live /models catalog.
     const rawState = await service.vault.load();
     rawState.settings.providerModels.gemini_api = 'gpt-5.4';
     rawState.settings.imageModel = '';
     const cleanImgRes = await service.dispatch({ action: 'image', dataUrl: 'data:image/png;base64,iVBORw0KGgo=', typeset: true });
     assert.equal(cleanImgRes.provider, 'gemini_api');
-    assert.equal(cleanImgRes.model, 'gemini-2.5-flash');
+    assert.equal(cleanImgRes.model, 'gemini-3.8-flash');
+
+    rawState.settings.imageModel = 'gemini-2.5-flash';
+    const recoveredImgRes = await service.dispatch({ action: 'image', dataUrl: 'data:image/png;base64,iVBORw0KGgo=', typeset: true });
+    assert.equal(recoveredImgRes.model, 'gemini-3.8-flash');
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

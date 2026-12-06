@@ -42,7 +42,7 @@ export const PROVIDERS = Object.freeze([
     supportsVision: true,
     supportsCustomModel: true,
     supportsReasoning: false,
-    defaultModel: 'gemini-2.5-flash',
+    defaultModel: 'gemini-3.8-flash',
     keyPlaceholder: 'AIza...',
     docsUrl: 'https://aistudio.google.com/apikey',
     description: 'Google AI Studio API 키로 Gemini 모델을 호출합니다.',

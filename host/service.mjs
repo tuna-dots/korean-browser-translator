@@ -36,7 +36,7 @@ export class Service {
     switch(message.action) {
       case 'ping': return {version:VERSION};
       case 'status': return this.status();
-      case 'models': return {models:await this.api.models(message.refresh===true)};
+      case 'models': return {models:await this.api.models(message.refresh===true,null,typeof message.provider==='string'?message.provider:'',message.includeImageModels===true)};
       case 'login': this.scheduler.pause(); return this.auth.start(typeof message.accountId==='string'?message.accountId:'');
       case 'cancelLogin': return this.auth.cancel();
       case 'switchAccount': {

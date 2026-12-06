@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mergeTileRegions } from '../extension/image-utils.mjs';
-import { wrapText } from '../extension/typesetter.mjs';
+import { wrapText, fitText } from '../extension/typesetter.mjs';
 
 test('mergeTileRegions maps tile-local coordinates to full image and deduplicates overlap boxes', () => {
   const imageW = 800;
@@ -48,6 +48,30 @@ test('wrapText wraps Korean sentences on word boundaries before splitting charac
   const fakeCtx = { measureText: text => ({ width: text.length * 10 }) };
   const lines = wrapText(fakeCtx, '오늘 방송 진짜 재밌었다', 70);
   assert.deepEqual(lines, ['오늘 방송', '진짜 재밌었다']);
+});
+
+test('wrapText balances line widths across multi-line Korean manga dialogue without orphan words', () => {
+  const fakeCtx = { measureText: text => ({ width: text.length * 10 }) };
+  const lines = wrapText(fakeCtx, '잠깐만 선생님 지금 바로 출발하는 거야?', 140);
+  assert.equal(lines.length, 2);
+  // Balanced split avoids leaving a tiny single-word orphan like "거야?" on line 2.
+  assert.ok(lines[1].length >= 8, `expected balanced second line, got: ${JSON.stringify(lines)}`);
+  assert.equal(lines.join(' '), '잠깐만 선생님 지금 바로 출발하는 거야?');
+});
+
+test('fitText shrinks font size to avoid splitting intact Korean words mid-word', () => {
+  let fontSize = 20;
+  const fakeCtx = {
+    set font(value) {
+      const m = String(value).match(/(\d+(?:\.\d+)?)px/);
+      if (m) fontSize = Number(m[1]);
+    },
+    get font() { return `700 ${fontSize}px sans-serif`; },
+    measureText: text => ({ width: text.length * fontSize }),
+  };
+  const { size, lines } = fitText(fakeCtx, '선생님, 오늘도 야근이야?', 140, 220, 38, 700);
+  assert.ok(size <= 28, `expected font size <= 28 so "야근이야?" fits whole, got ${size}`);
+  assert.deepEqual(lines, ['선생님,', '오늘도', '야근이야?']);
 });
 
 import os from 'node:os';

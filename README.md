@@ -1,4 +1,4 @@
-# 한국어 번역기 — YouTube · X · 웹 이미지 번역기 (v1.2.1)
+# 한국어 번역기 — YouTube · X · 웹 이미지 번역기 (v1.2.2)
 
 <p align="center">
   <img src="docs/poster-01-hero.png" alt="한국어 번역기 v1.2.0 표지" width="100%">
@@ -6,14 +6,14 @@
 
 <p align="center">
   <a href="https://github.com/tuna-dots/korean-browser-translator/releases/latest">
-    <img src="https://img.shields.io/badge/Download-v1.2.1%20Release-2563eb?style=for-the-badge&logo=github" alt="최신 릴리즈 다운로드">
+    <img src="https://img.shields.io/badge/Download-v1.2.2%20Release-2563eb?style=for-the-badge&logo=github" alt="최신 릴리즈 다운로드">
   </a>
   <a href="https://github.com/tuna-dots/korean-browser-translator/releases">
     <img src="https://img.shields.io/badge/All%20Releases-View%20Versions-0f172a?style=for-the-badge" alt="전체 릴리즈 보기">
   </a>
 </p>
 
-> **바로 다운로드:** [최신 릴리즈 페이지로 이동 (v1.2.1)](https://github.com/tuna-dots/korean-browser-translator/releases/latest) · [전체 릴리즈 목록](https://github.com/tuna-dots/korean-browser-translator/releases)
+> **바로 다운로드:** [최신 릴리즈 페이지로 이동 (v1.2.2)](https://github.com/tuna-dots/korean-browser-translator/releases/latest) · [전체 릴리즈 목록](https://github.com/tuna-dots/korean-browser-translator/releases)
 
 Windows 10/11 (x64)용 **Chrome · 네이버 웨일(Naver Whale)** 번역 확장앱입니다.  
 YouTube 댓글·실시간 채팅·영상 제목, X 게시물·프로필 소개·커뮤니티 메모, 일반 웹페이지, 그리고 **화면에 다 들어오지 않는 큰 이미지·긴 만화 식질**까지 읽던 자리에서 바로 번역합니다.
@@ -45,7 +45,7 @@ YouTube 댓글·실시간 채팅·영상 제목, X 게시물·프로필 소개·
 - **큰 이미지 스크롤 번역 · 자동 분할 식질:**
   - 화면 안에 다 들어오지 않는 이미지도 원본 로드 또는 **자동 스크롤 다중 캡처 스티칭**으로 전체 확보
   - 세로로 긴 만화·웹툰·포스터는 겹침 구간을 두고 자동 분할 번역한 뒤 원본 좌표로 중복 없이 병합
-  - 한국어 단어 단위 줄바꿈, 둥근 배경 패치, 복잡한 그림 배경 자동 외곽선, 스크롤을 따라다니는 플로팅 툴바(`보정 · PNG 저장 · 원본 보기 · 닫기`)
+  - 말풍선 내부 자동 플로드필 지우기(후리가나·세로 원문 제거, 말풍선 외곽선 보호), Knuth-Plass 균형 줄바꿈·어절 보존 타이포그래피, 복잡한 일러스트·포스터 배경 경계 보간 인페인팅 + 굵은 외곽선, 스크롤을 따라다니는 플로팅 툴바(`보정 · PNG 저장 · 원본 보기 · 닫기`)
 - **작성 문장 번역 (3가지 뉘앙스):** YouTube·X 입력창 옆 버튼으로 **자연스럽게 · 공손하게 · 편하게** 3가지 번역과 역번역을 비교하고 클릭 한 번으로 바로 삽입합니다.
 
 ---
@@ -56,7 +56,7 @@ YouTube 댓글·실시간 채팅·영상 제목, X 게시물·프로필 소개·
   <img src="docs/poster-04-guide.png" alt="3단계 설치 및 빠른 시작 가이드" width="100%">
 </p>
 
-1. **릴리즈 다운로드 및 압축 해제:** [Releases 페이지](https://github.com/tuna-dots/korean-browser-translator/releases/latest)에서 최신 `한국어 번역기-1.2.1-친구공유용.zip`을 내려받아 계속 사용할 폴더(예: `C:\Apps\한국어 번역기`)에 압축을 풉니다.
+1. **릴리즈 다운로드 및 압축 해제:** [Releases 페이지](https://github.com/tuna-dots/korean-browser-translator/releases/latest)에서 최신 `한국어 번역기-1.2.2-친구공유용.zip`을 내려받아 계속 사용할 폴더(예: `C:\Apps\한국어 번역기`)에 압축을 풉니다.
 2. **로컬 보조 프로그램 등록:** 압축을 푼 폴더에서 **`설치.cmd`**를 실행합니다. (관리자 권한 및 별도 런타임 설치 불필요)
 3. **브라우저에 확장앱 로드:** Chrome(`chrome://extensions`) 또는 웨일(`whale://extensions`)에서 **개발자 모드**를 켜고 **`extension`** 폴더를 로드합니다.
 4. **공급자 연결 및 시작:** 확장앱 설정의 **`연결 · 공급자`** 탭에서 ChatGPT 로그인, 4사 API 키, 로컬 LLM 또는 CLI를 연결하고 **`번역 · 모델`**에서 모델을 고른 뒤 저장합니다.
@@ -82,4 +82,4 @@ python tools/package-release.py
 - `native-launcher/` — .NET 10 자체 포함 Windows Native Messaging 실행기
 - `setup/` — `설치.cmd` / `제거.cmd` 및 사용법 안내
 - `docs/` — 4장 와이드 기능·사용법 포스터 시리즈 (`poster-01-hero.png` ~ `poster-04-guide.png`)
-- `tests/` — 단위 테스트 (108개 통과)
+- `tests/` — 단위 테스트 (110개 통과)

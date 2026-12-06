@@ -1,12 +1,15 @@
 function median(values){const sorted=values.slice().sort((a,b)=>a-b);return sorted[Math.floor(sorted.length/2)]??255;}
 const rgb=values=>`rgb(${values.map(Math.round).join(',')})`;
-const rgba=(values,a)=>`rgba(${values.map(Math.round).join(',')},${a})`;
 const luma=values=>values[0]*.2126+values[1]*.7152+values[2]*.0722;
-const FONT_FAMILY='"Pretendard Variable", Pretendard, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif';
+const FONT_FAMILY='"Pretendard Variable", Pretendard, "NanumSquareRound", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif';
 
-export function pixelBox(region,width,height,pad=0){const [x,y,w,h]=region.box;const left=Math.max(0,Math.floor(x/1000*width)-pad),top=Math.max(0,Math.floor(y/1000*height)-pad);return {x:left,y:top,w:Math.min(width-left,Math.ceil(w/1000*width)+pad*2),h:Math.min(height-top,Math.ceil(h/1000*height)+pad*2)};}
+export function pixelBox(region,width,height,pad=0){
+  const [x,y,w,h]=region.box;
+  const left=Math.max(0,Math.floor(x/1000*width)-pad),top=Math.max(0,Math.floor(y/1000*height)-pad);
+  return {x:left,y:top,w:Math.min(width-left,Math.ceil(w/1000*width)+pad*2),h:Math.min(height-top,Math.ceil(h/1000*height)+pad*2)};
+}
 
-export function wrapText(context,text,width){
+function wrapGreedy(context,text,width){
   const lines=[];
   for(const paragraph of String(text??'').split('\n')){
     const tokens=paragraph.match(/\S+\s*|\s+/g)??[''];
@@ -21,7 +24,6 @@ export function wrapText(context,text,width){
         line='';
         if(context.measureText(token.trimStart().trimEnd()).width<=width){line=token.trimStart();continue;}
       }
-      // Break overly long token by grapheme/character
       for(const ch of [...token.trimStart()]){
         if(line&&context.measureText(line+ch).width>width){lines.push(line.trimEnd());line=ch.trimStart();}
         else line+=ch;
@@ -32,37 +34,332 @@ export function wrapText(context,text,width){
   return lines;
 }
 
-export function fitText(context,text,width,height,initialSize){
-  let size=Math.max(7,Math.round(initialSize));let lines=[];
-  for(;size>=7;size--){
-    context.font=`600 ${size}px ${FONT_FAMILY}`;
-    lines=wrapText(context,text,width);
-    if(lines.length*size*1.24<=height&&lines.every(line=>context.measureText(line).width<=width+0.5))break;
+function wrapBalancedWords(context,text,width){
+  const words=String(text??'').trim().split(/\s+/).filter(Boolean);
+  if(words.length<=1||words.length>32)return null;
+  const spaceW=context.measureText(' ').width;
+  const wordW=words.map(w=>context.measureText(w).width);
+  if(wordW.some(w=>w>width+0.5))return null;
+
+  let minLines=1,cur=0;
+  for(let i=0;i<words.length;i++){
+    const next=cur?cur+spaceW+wordW[i]:wordW[i];
+    if(next<=width+0.5){cur=next;}else{minLines++;cur=wordW[i];}
   }
-  return {size:Math.max(7,size),lines};
+  if(minLines<=1)return [words.join(' ')];
+
+  const totalW=wordW.reduce((a,b)=>a+b,0)+spaceW*(words.length-1);
+  const ideal=Math.min(width,totalW/minLines);
+  const n=words.length;
+  const dp=Array.from({length:minLines+1},()=>new Float64Array(n+1).fill(Infinity));
+  const prev=Array.from({length:minLines+1},()=>new Int32Array(n+1).fill(-1));
+  dp[0][0]=0;
+  for(let k=1;k<=minLines;k++){
+    for(let i=k;i<=n;i++){
+      let lineW=0;
+      for(let j=i-1;j>=k-1;j--){
+        lineW=j===i-1?wordW[j]:wordW[j]+spaceW+lineW;
+        if(lineW>width+0.5)break;
+        if(dp[k-1][j]===Infinity)continue;
+        const diff=ideal-lineW;
+        const shortPenalty=(i-j===1&&words[j].length<=2)?width*width*0.12:0;
+        const cost=dp[k-1][j]+diff*diff+shortPenalty;
+        if(cost<dp[k][i]){dp[k][i]=cost;prev[k][i]=j;}
+      }
+    }
+  }
+  if(prev[minLines][n]===-1)return null;
+  const lines=[];
+  let idx=n;
+  for(let k=minLines;k>=1;k--){
+    const start=prev[k][idx];
+    lines.push(words.slice(start,idx).join(' '));
+    idx=start;
+  }
+  return lines.reverse();
+}
+
+export function wrapText(context,text,width){
+  if(!String(text??'').includes('\n')){
+    const balanced=wrapBalancedWords(context,text,width);
+    if(balanced)return balanced;
+  }
+  return wrapGreedy(context,text,width);
+}
+
+export function fitText(context,text,width,height,initialSize,weight=700){
+  const shortWords=String(text??'').trim().split(/\s+/).filter(w=>w.length>0&&w.length<=10);
+  let size=Math.max(8,Math.round(initialSize));
+  let lines=[];
+  for(;size>=8;size--){
+    context.font=`${weight} ${size}px ${FONT_FAMILY}`;
+    // Avoid breaking normal Korean words mid-word unless font size is already tiny.
+    const wordsFit=size<=11||shortWords.every(w=>context.measureText(w).width<=width+0.5);
+    if(!wordsFit)continue;
+    lines=wrapText(context,text,width);
+    const lh=size*1.22;
+    if(lines.length*lh<=height&&lines.every(line=>context.measureText(line).width<=width+0.5))break;
+  }
+  return {size:Math.max(8,size),lines};
+}
+
+function colorDist(a,b){
+  const dr=a[0]-b[0],dg=a[1]-b[1],db=a[2]-b[2];
+  return Math.sqrt(dr*dr+dg*dg+db*db);
+}
+
+function findDominantColor(pixels){
+  if(!pixels.length)return {color:[255,255,255],ratio:1};
+  const buckets=new Map();
+  let bestKey='',bestCount=0;
+  for(const p of pixels){
+    const key=`${p[0]>>4},${p[1]>>4},${p[2]>>4}`;
+    const c=(buckets.get(key)??0)+1;
+    buckets.set(key,c);
+    if(c>bestCount){bestCount=c;bestKey=key;}
+  }
+  const [br,bg,bb]=bestKey.split(',').map(n=>Number(n)*16+8);
+  const center=[br,bg,bb];
+  const near=pixels.filter(p=>colorDist(p,center)<=36);
+  const color=near.length?[0,1,2].map(c=>median(near.map(p=>p[c]))):center;
+  const matched=pixels.filter(p=>colorDist(p,color)<=30).length;
+  return {color,ratio:matched/pixels.length};
 }
 
 function colorsAt(context,box,width,height){
   const {x,y,w,h}=box;
-  const sx=Math.max(0,x-3),sy=Math.max(0,y-3);
-  const sw=Math.max(1,Math.min(width-sx,w+6)),sh=Math.max(1,Math.min(height-sy,h+6));
+  const sx=Math.max(0,x-4),sy=Math.max(0,y-4);
+  const sw=Math.max(1,Math.min(width-sx,w+8)),sh=Math.max(1,Math.min(height-sy,h+8));
   const sample=context.getImageData(sx,sy,sw,sh);
-  const border=[[],[],[]],borderLumas=[],light=[],dark=[];
+  const borderPixels=[],light=[],dark=[];
   for(let yy=0;yy<sample.height;yy++)for(let xx=0;xx<sample.width;xx++){
     const i=(yy*sample.width+xx)*4;const color=[sample.data[i],sample.data[i+1],sample.data[i+2]];
-    if(xx<2||yy<2||xx>=sample.width-2||yy>=sample.height-2){
-      color.forEach((n,c)=>border[c].push(n));
-      borderLumas.push(luma(color));
-    }else if((xx+yy)%3===0)(luma(color)>128?light:dark).push(color);
+    if(xx<3||yy<3||xx>=sample.width-3||yy>=sample.height-3){
+      borderPixels.push(color);
+    }else if((xx+yy)%2===0)(luma(color)>128?light:dark).push(color);
   }
-  const background=border.map(median);
+  const dominant=findDominantColor(borderPixels);
+  const background=dominant.color;
   const bgLuma=luma(background);
-  const meanLuma=borderLumas.length?borderLumas.reduce((a,b)=>a+b,0)/borderLumas.length:bgLuma;
-  const variance=borderLumas.length?borderLumas.reduce((acc,v)=>acc+(v-meanLuma)**2,0)/borderLumas.length:0;
-  const complex=Math.sqrt(variance)>28;
+  // Solid speech bubbles keep >=56% of border pixels on one dominant tone even when lettering grazes the box edge.
+  const complex=dominant.ratio<0.56;
   const opposite=bgLuma>128?dark:light;
-  const foreground=opposite.length?Array.from({length:3},(_,c)=>median(opposite.map(pixel=>pixel[c]))):(bgLuma>128?[18,22,28]:[248,250,252]);
+  let foreground=opposite.length?Array.from({length:3},(_,c)=>median(opposite.map(pixel=>pixel[c]))):(bgLuma>128?[18,22,28]:[250,252,255]);
+  // Ensure strong contrast between foreground and background.
+  if(Math.abs(luma(foreground)-bgLuma)<85){
+    foreground=bgLuma>135?[18,22,28]:[252,253,255];
+  }
   return {background:rgb(background),backgroundRgb:background,foreground:rgb(foreground),foregroundRgb:foreground,complex,bgLuma};
+}
+
+function detectBubbleInterior(originalCtx,box,bgRgb,canvasW,canvasH){
+  // Search a bounded window around the text box for a closed solid-color speech bubble interior.
+  const expandX=Math.min(Math.round(canvasW*0.22),Math.max(28,Math.round(box.w*0.85)));
+  const expandY=Math.min(Math.round(canvasH*0.18),Math.max(24,Math.round(box.h*0.45)));
+  const wx=Math.max(0,box.x-expandX),wy=Math.max(0,box.y-expandY);
+  const wx2=Math.min(canvasW,box.x+box.w+expandX),wy2=Math.min(canvasH,box.y+box.h+expandY);
+  const ww=wx2-wx,wh=wy2-wy;
+  if(ww<8||wh<8||ww*wh>1200000)return null;
+
+  // Downsample large search windows slightly for fast flood-fill while keeping crisp edges.
+  const step=ww*wh>250000?2:1;
+  const gw=Math.ceil(ww/step),gh=Math.ceil(wh/step);
+  const img=originalCtx.getImageData(wx,wy,ww,wh).data;
+  const isBg=new Uint8Array(gw*gh);
+  const tol=38;
+  for(let gy=0;gy<gh;gy++){
+    const py=Math.min(wh-1,gy*step);
+    for(let gx=0;gx<gw;gx++){
+      const px=Math.min(ww-1,gx*step);
+      const idx=(py*ww+px)*4;
+      const dr=img[idx]-bgRgb[0],dg=img[idx+1]-bgRgb[1],db=img[idx+2]-bgRgb[2];
+      if(dr*dr+dg*dg+db*db<=tol*tol)isBg[gy*gw+gx]=1;
+    }
+  }
+
+  // Seed flood-fill from background pixels inside the AI text box.
+  const bx1=Math.max(0,Math.floor((box.x-wx)/step));
+  const by1=Math.max(0,Math.floor((box.y-wy)/step));
+  const bx2=Math.min(gw-1,Math.ceil((box.x+box.w-wx)/step));
+  const by2=Math.min(gh-1,Math.ceil((box.y+box.h-wy)/step));
+  const visited=new Uint8Array(gw*gh);
+  const queue=new Int32Array(gw*gh);
+  let head=0,tail=0;
+  for(let gy=by1;gy<=by2;gy++){
+    for(let gx=bx1;gx<=bx2;gx++){
+      const pos=gy*gw+gx;
+      if(isBg[pos]&&!visited[pos]){visited[pos]=1;queue[tail++]=pos;}
+    }
+  }
+  if(!tail)return null;
+
+  let touchesBoundary=0;
+  let minX=gw,maxX=0,minY=gh,maxY=0;
+  while(head<tail){
+    const pos=queue[head++];
+    const gx=pos%gw,gy=(pos-gx)/gw;
+    if(gx===0||gy===0||gx===gw-1||gy===gh-1)touchesBoundary++;
+    if(gx<minX)minX=gx;if(gx>maxX)maxX=gx;
+    if(gy<minY)minY=gy;if(gy>maxY)maxY=gy;
+    if(gx>0){const n=pos-1;if(isBg[n]&&!visited[n]){visited[n]=1;queue[tail++]=n;}}
+    if(gx+1<gw){const n=pos+1;if(isBg[n]&&!visited[n]){visited[n]=1;queue[tail++]=n;}}
+    if(gy>0){const n=pos-gw;if(isBg[n]&&!visited[n]){visited[n]=1;queue[tail++]=n;}}
+    if(gy+1<gh){const n=pos+gw;if(isBg[n]&&!visited[n]){visited[n]=1;queue[tail++]=n;}}
+  }
+
+  // If the flood-fill leaks heavily out of the search window, this is an open background, not a closed bubble.
+  const perimeter=2*(gw+gh);
+  if(touchesBoundary>perimeter*0.18)return null;
+
+  // Fill interior holes (the original Japanese lettering & furigana strokes surrounded by bubble background!)
+  // Any non-visited pixel that cannot reach the outer window border is inside the bubble.
+  const outside=new Uint8Array(gw*gh);
+  let oHead=0,oTail=0;
+  const pushOutside=(gx,gy)=>{
+    const p=gy*gw+gx;
+    if(!visited[p]&&!outside[p]){outside[p]=1;queue[oTail++]=p;}
+  };
+  for(let gx=0;gx<gw;gx++){pushOutside(gx,0);pushOutside(gx,gh-1);}
+  for(let gy=0;gy<gh;gy++){pushOutside(0,gy);pushOutside(gw-1,gy);}
+  while(oHead<oTail){
+    const pos=queue[oHead++];
+    const gx=pos%gw,gy=(pos-gx)/gw;
+    if(gx>0)pushOutside(gx-1,gy);
+    if(gx+1<gw)pushOutside(gx+1,gy);
+    if(gy>0)pushOutside(gx,gy-1);
+    if(gy+1<gh)pushOutside(gx,gy+1);
+  }
+
+  // Bubble interior mask = pixels NOT reachable from outside, shrunk slightly from outer edge to protect black bubble borders.
+  const interior=new Uint8Array(gw*gh);
+  for(let i=0;i<gw*gh;i++)if(!outside[i])interior[i]=1;
+
+  // Erode 1 grid cell from outside so we never eat into the drawn bubble outline.
+  const safeMask=new Uint8Array(gw*gh);
+  for(let gy=1;gy<gh-1;gy++){
+    for(let gx=1;gx<gw-1;gx++){
+      const p=gy*gw+gx;
+      if(interior[p]&&interior[p-1]&&interior[p+1]&&interior[p-gw]&&interior[p+gw])safeMask[p]=1;
+    }
+  }
+
+  // Compute safe inscribed text rect inside the detected bubble (using middle band horizontal spans).
+  const rowLeft=new Int32Array(gh).fill(gw);
+  const rowRight=new Int32Array(gh).fill(-1);
+  let validTop=gh,validBot=-1;
+  for(let gy=0;gy<gh;gy++){
+    for(let gx=0;gx<gw;gx++){
+      if(safeMask[gy*gw+gx]){
+        if(gx<rowLeft[gy])rowLeft[gy]=gx;
+        if(gx>rowRight[gy])rowRight[gy]=gx;
+        if(gy<validTop)validTop=gy;
+        if(gy>validBot)validBot=gy;
+      }
+    }
+  }
+  if(validBot<=validTop+2)return null;
+
+  const spanH=validBot-validTop;
+  const bandTop=validTop+Math.floor(spanH*0.16);
+  const bandBot=validBot-Math.floor(spanH*0.16);
+  let innerL=0,innerR=gw-1;
+  for(let gy=bandTop;gy<=bandBot;gy++){
+    if(rowRight[gy]>rowLeft[gy]){
+      if(rowLeft[gy]>innerL)innerL=rowLeft[gy];
+      if(rowRight[gy]<innerR)innerR=rowRight[gy];
+    }
+  }
+  const margin=Math.max(5,Math.round(step*2.5));
+  const rawInnerW=(innerR-innerL)*step-margin*2;
+  const rawInnerH=(bandBot-bandTop)*step-margin*2;
+  let textBox;
+  if(rawInnerW>=Math.max(28,box.w*0.7)&&rawInnerH>=Math.max(24,box.h*0.6)){
+    const tx=wx+innerL*step+margin;
+    const ty=wy+bandTop*step+margin;
+    textBox={x:tx,y:ty,w:Math.min(canvasW-tx,rawInnerW),h:Math.min(canvasH-ty,rawInnerH)};
+  }else{
+    textBox={x:box.x,y:box.y,w:box.w,h:box.h};
+  }
+
+  return {wx,wy,ww,wh,gw,gh,step,safeMask,textBox};
+}
+
+function paintBubbleMask(ctx,bubble,fillColor){
+  // Paint the exact flood-filled bubble interior cleanly onto canvas.
+  const {wx,wy,gw,gh,step,safeMask}=bubble;
+  ctx.save();
+  ctx.fillStyle=fillColor;
+  for(let gy=0;gy<gh;gy++){
+    let runStart=-1;
+    for(let gx=0;gx<=gw;gx++){
+      const on=gx<gw&&safeMask[gy*gw+gx]===1;
+      if(on&&runStart===-1)runStart=gx;
+      else if(!on&&runStart!==-1){
+        ctx.fillRect(wx+runStart*step,wy+gy*step,(gx-runStart)*step,step);
+        runStart=-1;
+      }
+    }
+  }
+  ctx.restore();
+}
+
+function inpaintComplexBox(ctx,originalCtx,box,canvasW,canvasH){
+  // Smoothly interpolate border pixels across the box with a 100% opaque core and feathered outer rim.
+  const pad=Math.max(5,Math.min(10,Math.round(Math.min(box.w,box.h)*0.08)));
+  const sx=Math.max(0,box.x-pad),sy=Math.max(0,box.y-pad);
+  const sw=Math.min(canvasW-sx,box.w+pad*2),sh=Math.min(canvasH-sy,box.h+pad*2);
+  if(sw<4||sh<4)return;
+  const src=originalCtx.getImageData(sx,sy,sw,sh);
+  const out=ctx.createImageData(sw,sh);
+  const d=src.data,o=out.data;
+  const rx1=box.x-sx,ry1=box.y-sy,rx2=rx1+box.w,ry2=ry1+box.h;
+
+  // Sample median of 3 nearby border pixels to prevent stray stroke tips from streaking across the fill.
+  const samplePx=(x,y,horizontal)=>{
+    const rs=[],gs=[],bs=[];
+    for(const delta of [-2,0,2]){
+      const cx=Math.max(0,Math.min(sw-1,Math.round(x+(horizontal?delta:0))));
+      const cy=Math.max(0,Math.min(sh-1,Math.round(y+(horizontal?0:delta))));
+      const i=(cy*sw+cx)*4;
+      rs.push(d[i]);gs.push(d[i+1]);bs.push(d[i+2]);
+    }
+    return [median(rs),median(gs),median(bs)];
+  };
+
+  for(let y=0;y<sh;y++){
+    for(let x=0;x<sw;x++){
+      const idx=(y*sw+x)*4;
+      const dx=x<rx1?rx1-x:(x>=rx2?x-rx2+1:0);
+      const dy=y<ry1?ry1-y:(y>=ry2?y-ry2+1:0);
+      const outDist=Math.sqrt(dx*dx+dy*dy);
+      if(outDist>pad){
+        o[idx]=0;o[idx+1]=0;o[idx+2]=0;o[idx+3]=0;
+        continue;
+      }
+      const u=Math.max(0,Math.min(1,(x-rx1)/Math.max(1,box.w-1)));
+      const v=Math.max(0,Math.min(1,(y-ry1)/Math.max(1,box.h-1)));
+      const topC=samplePx(x,Math.max(0,ry1-Math.min(3,pad-1)),true);
+      const botC=samplePx(x,Math.min(sh-1,ry2+Math.min(2,pad-1)),true);
+      const leftC=samplePx(Math.max(0,rx1-Math.min(3,pad-1)),y,false);
+      const rightC=samplePx(Math.min(sw-1,rx2+Math.min(2,pad-1)),y,false);
+      // Weight closer edges higher (inverse distance weighting).
+      const wt=1/(v+0.08),wb=1/(1-v+0.08),wl=1/(u+0.08),wr=1/(1-u+0.08);
+      const wSum=wt+wb+wl+wr;
+      const r=(topC[0]*wt+botC[0]*wb+leftC[0]*wl+rightC[0]*wr)/wSum;
+      const g=(topC[1]*wt+botC[1]*wb+leftC[1]*wl+rightC[1]*wr)/wSum;
+      const b=(topC[2]*wt+botC[2]*wb+leftC[2]*wl+rightC[2]*wr)/wSum;
+      // Full opacity across the entire text box (zero ghost strokes), smoothly feathering outward across pad.
+      const alpha=outDist<=1?255:Math.round(Math.max(0,1-(outDist-1)/Math.max(1,pad-1))*255);
+      o[idx]=Math.round(r);o[idx+1]=Math.round(g);o[idx+2]=Math.round(b);o[idx+3]=alpha;
+    }
+  }
+  const tmp=ctx.canvas.ownerDocument.createElement('canvas');
+  tmp.width=sw;tmp.height=sh;
+  tmp.getContext('2d').putImageData(out,0,0);
+  ctx.save();
+  ctx.filter='blur(1.2px)';
+  ctx.drawImage(tmp,sx,sy);
+  ctx.restore();
 }
 
 function drawRoundedRect(ctx,x,y,w,h,r){
@@ -79,51 +376,93 @@ export function typesetImage(document,image,regions,{guides=false,selected=-1}={
   const canvas=document.createElement('canvas');canvas.width=image.naturalWidth||image.width;canvas.height=image.naturalHeight||image.height;const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0,canvas.width,canvas.height);
   // Sample from the untouched image so one erased block cannot alter another block's colors.
   const source=document.createElement('canvas');source.width=canvas.width;source.height=canvas.height;const original=source.getContext('2d');original.drawImage(image,0,0,source.width,source.height);
-  const padPx=Math.max(2,Math.round(canvas.width/600));
-  const colorCache=new Map();
+  const padPx=Math.max(3,Math.round(canvas.width/420));
+  const meta=new Map();
+
+  // Pass 1: Erase original lettering cleanly.
   regions.forEach((region,index)=>{
     if(region.hidden)return;
-    const box=pixelBox(region,canvas.width,canvas.height,padPx);
-    const colors=colorsAt(original,box,canvas.width,canvas.height);
-    colorCache.set(index,colors);
+    const rawBox=pixelBox(region,canvas.width,canvas.height,padPx);
+    const colors=colorsAt(original,rawBox,canvas.width,canvas.height);
     region.detectedBackground=colors.background;
     region.detectedColor=colors.foreground;
-    const radius=Math.min(12,Math.max(4,Math.min(box.w,box.h)*0.16));
-    ctx.save();
-    drawRoundedRect(ctx,box.x,box.y,box.w,box.h,radius);
-    if(region.background==='auto'&&colors.complex){
-      ctx.fillStyle=rgba(colors.backgroundRgb,0.88);
+
+    let textBox=pixelBox(region,canvas.width,canvas.height);
+    if(region.background==='auto'&&!colors.complex){
+      const bubble=detectBubbleInterior(original,rawBox,colors.backgroundRgb,canvas.width,canvas.height);
+      if(bubble){
+        paintBubbleMask(ctx,bubble,colors.background);
+        textBox=bubble.textBox;
+      }else{
+        const radius=Math.min(16,Math.max(6,Math.min(rawBox.w,rawBox.h)*0.22));
+        ctx.save();
+        drawRoundedRect(ctx,rawBox.x,rawBox.y,rawBox.w,rawBox.h,radius);
+        ctx.fillStyle=colors.background;
+        ctx.fill();
+        ctx.restore();
+      }
+    }else if(region.background==='auto'&&colors.complex){
+      inpaintComplexBox(ctx,original,rawBox,canvas.width,canvas.height);
     }else{
-      ctx.fillStyle=region.background==='auto'?colors.background:region.background;
+      const radius=Math.min(14,Math.max(5,Math.min(rawBox.w,rawBox.h)*0.18));
+      ctx.save();
+      drawRoundedRect(ctx,rawBox.x,rawBox.y,rawBox.w,rawBox.h,radius);
+      ctx.fillStyle=region.background;
+      ctx.fill();
+      ctx.restore();
     }
-    ctx.fill();
-    ctx.restore();
+    meta.set(index,{colors,textBox});
   });
+
+  // Pass 2: Typeset translated Korean text with balanced line wrapping and crisp manga typography.
   regions.forEach((region,index)=>{
     if(region.hidden)return;
-    const colors=colorCache.get(index);
-    const box=pixelBox(region,canvas.width,canvas.height);
-    const padding=Math.min(6,Math.max(2,box.w*.04));
-    const initial=region.fontSize||Math.min(box.h*.78,canvas.width*.075);
-    const {size,lines}=fitText(ctx,region.translation,Math.max(1,box.w-padding*2),Math.max(1,box.h),initial);
+    const info=meta.get(index);
+    const colors=info?.colors;
+    const box=info?.textBox??pixelBox(region,canvas.width,canvas.height);
+    const padX=Math.min(8,Math.max(3,Math.round(box.w*0.05)));
+    const padY=Math.min(6,Math.max(2,Math.round(box.h*0.04)));
+    const availW=Math.max(12,box.w-padX*2);
+    const availH=Math.max(12,box.h-padY*2);
+    const autoInitial=Math.min(availH*0.72,Math.max(18,canvas.width*0.055),Math.sqrt((availW*availH)/Math.max(1.5,region.translation.length*0.75))*1.18);
+    const initial=region.fontSize||autoInitial;
+    const weight=colors?.complex?800:700;
+    const {size,lines}=fitText(ctx,region.translation,availW,availH,initial,weight);
     region.renderedFontSize=size;
+
     ctx.save();
     ctx.direction=/\p{Script=Arabic}/u.test(region.translation)?'rtl':'ltr';
-    ctx.beginPath();ctx.rect(box.x-2,box.y-2,box.w+4,box.h+4);ctx.clip();
-    ctx.font=`600 ${size}px ${FONT_FAMILY}`;
+    ctx.beginPath();ctx.rect(box.x-4,box.y-4,box.w+8,box.h+8);ctx.clip();
+    ctx.font=`${weight} ${size}px ${FONT_FAMILY}`;
     ctx.fillStyle=region.color==='auto'?region.detectedColor:region.color;
-    ctx.textBaseline='middle';ctx.textAlign=region.align;
-    const x=region.align==='left'?box.x+padding:region.align==='right'?box.x+box.w-padding:box.x+box.w/2;
-    const lineHeight=size*1.24,top=box.y+(box.h-lines.length*lineHeight)/2+lineHeight/2;
+    ctx.textBaseline='middle';
+    const align=region.align||'center';
+    ctx.textAlign=align;
+    const x=align==='left'?box.x+padX:align==='right'?box.x+box.w-padX:box.x+box.w/2;
+    const lineHeight=size*1.22;
+    const top=box.y+(box.h-lines.length*lineHeight)/2+lineHeight/2;
+
     if(colors?.complex&&region.background==='auto'){
+      const darkText=luma(colors.foregroundRgb)<128;
       ctx.lineJoin='round';
-      ctx.lineWidth=Math.max(2,size*0.14);
-      ctx.strokeStyle=colors.bgLuma>128?'rgba(255,255,255,0.85)':'rgba(15,23,42,0.85)';
+      ctx.miterLimit=2;
+      ctx.shadowColor=darkText?'rgba(255,255,255,0.45)':'rgba(0,0,0,0.6)';
+      ctx.shadowBlur=Math.max(3,size*0.18);
+      ctx.lineWidth=Math.max(3,size*0.2);
+      ctx.strokeStyle=darkText?'rgba(255,255,255,0.94)':'rgba(12,16,24,0.92)';
       lines.forEach((line,i)=>ctx.strokeText(line,x,top+i*lineHeight));
+      ctx.shadowColor='transparent';
+      ctx.shadowBlur=0;
     }
     lines.forEach((line,i)=>ctx.fillText(line,x,top+i*lineHeight));
     ctx.restore();
-    if(guides){ctx.strokeStyle=index===selected?'#2563eb':'#f59e0b';ctx.lineWidth=Math.max(1.5,canvas.width/650);ctx.strokeRect(box.x,box.y,box.w,box.h);}
+
+    if(guides){
+      const guideBox=pixelBox(region,canvas.width,canvas.height);
+      ctx.strokeStyle=index===selected?'#2563eb':'#f59e0b';
+      ctx.lineWidth=Math.max(1.5,canvas.width/650);
+      ctx.strokeRect(guideBox.x,guideBox.y,guideBox.w,guideBox.h);
+    }
   });
   return canvas;
 }

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "한국어 번역기 — YouTube · X",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "YouTube 댓글·실시간 채팅, X 게시물과 웹 이미지(큰 이미지 분할 식질 포함)를 번역합니다. ChatGPT 로그인, OpenAI·Gemini·Grok·Claude API, 로컬 LLM·CLI를 지원합니다.",
   "minimum_chrome_version": "120",
   "permissions": [

@@ -347,7 +347,7 @@ function paintBubbleMask(ctx,bubble,fillColor){
   ctx.restore();
 }
 
-function inpaintComplexBox(ctx,originalCtx,box,canvasW,canvasH){
+function inpaintComplexBox(ctx,originalCtx,box,canvasW,canvasH,softArtwork=false){
   // Smoothly interpolate border pixels across gradients, or apply soft localized cleanup when straddling harsh artwork edges.
   const pad=Math.max(5,Math.min(10,Math.round(Math.min(box.w,box.h)*0.08)));
   const sx=Math.max(0,box.x-pad),sy=Math.max(0,box.y-pad);
@@ -399,7 +399,42 @@ function inpaintComplexBox(ctx,originalCtx,box,canvasW,canvasH){
   checkEdgeCol(Math.max(0,rx1-2));checkEdgeCol(Math.min(sw-1,rx2+1));
   const noisyBorder=edgeSteps>4&&(edgeJumps/edgeSteps)>0.22;
 
-  // Compute smooth median colors along each of the 4 borders so bilinear blending NEVER creates plaid barcode stripes.
+  const largeArtBox=(box.w*box.h)>(canvasW*canvasH*0.032);
+  if(harshEdge||noisyBorder||softArtwork||largeArtBox){
+    // On busy/high-contrast/large cover art (when AI crop was skipped or refused), NEVER paint a giant sharp-cornered rectangle slab!
+    const featherX=Math.max(10,Math.min(40,box.w*0.26));
+    const featherY=Math.max(10,Math.min(40,box.h*0.26));
+    for(let y=0;y<sh;y++){
+      for(let x=0;x<sw;x++){
+        const idx=(y*sw+x)*4;
+        if(x<rx1||x>=rx2||y<ry1||y>=ry2){o[idx+3]=0;continue;}
+        const edgeX=Math.min(x-rx1+1,rx2-x)/featherX;
+        const edgeY=Math.min(y-ry1+1,ry2-y)/featherY;
+        const edgeFade=Math.min(1,edgeX,edgeY);
+        const smoothFade=edgeFade*edgeFade*(3-2*edgeFade);
+        const rs=[],gs=[],bs=[];
+        for(let dy=-6;dy<=6;dy+=3){
+          for(let dx=-6;dx<=6;dx+=3){
+            const cx=Math.max(0,Math.min(sw-1,x+dx)),cy=Math.max(0,Math.min(sh-1,y+dy));
+            const ni=(cy*sw+cx)*4;
+            rs.push(d[ni]);gs.push(d[ni+1]);bs.push(d[ni+2]);
+          }
+        }
+        o[idx]=median(rs);o[idx+1]=median(gs);o[idx+2]=median(bs);
+        o[idx+3]=Math.round(smoothFade*190);
+      }
+    }
+    const tmp=ctx.canvas.ownerDocument.createElement('canvas');
+    tmp.width=sw;tmp.height=sh;
+    tmp.getContext('2d').putImageData(out,0,0);
+    ctx.save();
+    ctx.filter='blur(3.5px)';
+    ctx.drawImage(tmp,sx,sy);
+    ctx.restore();
+    return;
+  }
+
+  // Smooth gradient background (sky, banner, wall): 4-edge median inverse-distance blend.
   const collectRow=(y)=>{
     const rs=[],gs=[],bs=[];
     for(let x=rx1;x<rx2;x+=Math.max(1,Math.floor(box.w/24))){
@@ -418,7 +453,6 @@ function inpaintComplexBox(ctx,originalCtx,box,canvasW,canvasH){
   const botC=collectRow(Math.min(sh-1,ry2+Math.min(2,pad-1)));
   const leftC=collectCol(Math.max(0,rx1-Math.min(3,pad-1)));
   const rightC=collectCol(Math.min(sw-1,rx2+Math.min(2,pad-1)));
-  const maxAlpha=(harshEdge||noisyBorder)?236:255;
 
   for(let y=0;y<sh;y++){
     for(let x=0;x<sw;x++){
@@ -432,14 +466,12 @@ function inpaintComplexBox(ctx,originalCtx,box,canvasW,canvasH){
       }
       const u=Math.max(0,Math.min(1,(x-rx1)/Math.max(1,box.w-1)));
       const v=Math.max(0,Math.min(1,(y-ry1)/Math.max(1,box.h-1)));
-      // Smooth inverse-distance blend of the 4 edge medians (smooth gradients stay crisp; barcodes are impossible).
       const wt=1/(v+0.15),wb=1/(1-v+0.15),wl=1/(u+0.15),wr=1/(1-u+0.15);
       const wSum=wt+wb+wl+wr;
       const r=(topC[0]*wt+botC[0]*wb+leftC[0]*wl+rightC[0]*wr)/wSum;
       const g=(topC[1]*wt+botC[1]*wb+leftC[1]*wl+rightC[1]*wr)/wSum;
       const b=(topC[2]*wt+botC[2]*wb+leftC[2]*wl+rightC[2]*wr)/wSum;
-      // Cleanly cover stylized original lettering without ghost strokes, smoothly feathering outward across pad.
-      const alpha=outDist<=1?maxAlpha:Math.round(Math.max(0,1-(outDist-1)/Math.max(1,pad-1))*maxAlpha);
+      const alpha=outDist<=1?255:Math.round(Math.max(0,1-(outDist-1)/Math.max(1,pad-1))*255);
       o[idx]=Math.round(r);o[idx+1]=Math.round(g);o[idx+2]=Math.round(b);o[idx+3]=alpha;
     }
   }
@@ -447,7 +479,7 @@ function inpaintComplexBox(ctx,originalCtx,box,canvasW,canvasH){
   tmp.width=sw;tmp.height=sh;
   tmp.getContext('2d').putImageData(out,0,0);
   ctx.save();
-  ctx.filter=(harshEdge||noisyBorder)?'blur(2px)':'blur(1.2px)';
+  ctx.filter='blur(1.2px)';
   ctx.drawImage(tmp,sx,sy);
   ctx.restore();
 }
@@ -499,13 +531,13 @@ function drawFeatheredPatch(ctx,patchImage,cropBox,subRect,document){
 }
 
 export function planAiCropRegions(document,image,regions,mode='hybrid',maxRegions=8){
-  if(!['hybrid','hybrid_styled','all_ai'].includes(mode)||!Array.isArray(regions)||!regions.length)return [];
+  if(!['hybrid','hybrid_styled','all_ai','all_ai_styled'].includes(mode)||!Array.isArray(regions)||!regions.length)return [];
   const width=image.naturalWidth||image.width,height=image.naturalHeight||image.height;
   if(!width||!height)return [];
   const source=document.createElement('canvas');source.width=width;source.height=height;
   const original=source.getContext('2d');original.drawImage(image,0,0,width,height);
   const padPx=Math.max(3,Math.round(width/420));
-  const styled=mode==='hybrid_styled';
+  const styled=mode==='hybrid_styled'||mode==='all_ai_styled';
   const crops=[];
   for(let index=0;index<regions.length&&crops.length<maxRegions;index++){
     const region=regions[index];
@@ -518,23 +550,22 @@ export function planAiCropRegions(document,image,regions,mode='hybrid',maxRegion
       // Keep clean solid speech bubbles on fast, zero-cost canvas flood-fill; send complex artwork/cover crops to AI.
       if(bubble)continue;
     }
-    // Tight paste box: covers lettering + outline/glow while keeping nearby faces/eyes untouched.
-    const marginX=styled?Math.min(36,Math.max(12,Math.round(rawBox.w*0.16))):Math.min(28,Math.max(10,Math.round(rawBox.w*0.12)));
-    const marginY=styled?Math.min(36,Math.max(12,Math.round(rawBox.h*0.16))):Math.min(28,Math.max(10,Math.round(rawBox.h*0.12)));
+    // Paste box covers thick outer strokes/exclamation marks around cover lettering while sparing distant artwork.
+    const marginBase=Math.round(Math.max(rawBox.w,rawBox.h)*(styled?0.1:0.075));
+    const marginX=Math.min(styled?44:38,Math.max(16,marginBase));
+    const marginY=Math.min(styled?44:38,Math.max(16,marginBase));
     const px=Math.max(0,rawBox.x-marginX),py=Math.max(0,rawBox.y-marginY);
     const px2=Math.min(width,rawBox.x+rawBox.w+marginX),py2=Math.min(height,rawBox.y+rawBox.h+marginY);
     const pw=Math.max(16,px2-px),ph=Math.max(16,py2-py);
     const pasteBox={x:px,y:py,w:pw,h:ph};
 
-    // Build a true 1:1 square context canvas around pasteBox so Gemini/OpenAI never distort aspect ratios.
-    const ctxPad=Math.min(72,Math.max(24,Math.round(Math.max(pw,ph)*0.14)));
-    const squareSize=Math.min(Math.max(width,height),Math.max(pw,ph)+ctxPad*2);
-    let sqX=Math.round(px+pw/2-squareSize/2);
-    let sqY=Math.round(py+ph/2-squareSize/2);
-    if(squareSize<=width)sqX=Math.max(0,Math.min(width-squareSize,sqX));
-    else sqX=Math.round((width-squareSize)/2);
-    if(squareSize<=height)sqY=Math.max(0,Math.min(height-squareSize,sqY));
-    else sqY=Math.round((height-squareSize)/2);
+    // Build a true 1:1 square canvas so Gemini/OpenAI never distort aspect ratios,
+    // while masking pixels beyond a narrow context band around pasteBox with neutral #808080 letterbox bars
+    // so adjacent character anatomy on tall/wide crops never triggers AI safety refusals.
+    const ctxBand=Math.min(36,Math.max(18,Math.round(Math.min(pw,ph)*0.18)));
+    const squareSize=Math.max(pw,ph)+ctxBand*2;
+    const sqX=Math.round(px+pw/2-squareSize/2);
+    const sqY=Math.round(py+ph/2-squareSize/2);
 
     const outSide=Math.min(768,Math.max(64,Math.round(squareSize)));
     const scale=outSide/squareSize;
@@ -544,10 +575,10 @@ export function planAiCropRegions(document,image,regions,mode='hybrid',maxRegion
     const cctx=cropCanvas.getContext('2d');
     cctx.fillStyle='#808080';
     cctx.fillRect(0,0,outSide,outSide);
-    const srcX=Math.max(0,sqX),srcY=Math.max(0,sqY);
-    const srcX2=Math.min(width,sqX+squareSize),srcY2=Math.min(height,sqY+squareSize);
-    const srcW=Math.max(1,srcX2-srcX),srcH=Math.max(1,srcY2-srcY);
-    cctx.drawImage(source,srcX,srcY,srcW,srcH,(srcX-sqX)*scale,(srcY-sqY)*scale,srcW*scale,srcH*scale);
+    const visX=Math.max(0,px-ctxBand),visY=Math.max(0,py-ctxBand);
+    const visX2=Math.min(width,px+pw+ctxBand),visY2=Math.min(height,py+ph+ctxBand);
+    const srcW=Math.max(1,visX2-visX),srcH=Math.max(1,visY2-visY);
+    cctx.drawImage(source,visX,visY,srcW,srcH,(visX-sqX)*scale,(visY-sqY)*scale,srcW*scale,srcH*scale);
     const dataUrl=cropCanvas.toDataURL('image/png');
     const patchSubRect={
       fx:(pasteBox.x-sqX)/squareSize,
@@ -565,9 +596,85 @@ function parseHexRgb(hex){
   return [parseInt(hex.slice(1,3),16),parseInt(hex.slice(3,5),16),parseInt(hex.slice(5,7),16)];
 }
 
+function samplePopArtStyle(originalCtx,cleanedCtx,box,canvasW,canvasH){
+  const sx=Math.max(0,box.x),sy=Math.max(0,box.y);
+  const sw=Math.max(1,Math.min(canvasW-sx,box.w)),sh=Math.max(1,Math.min(canvasH-sy,box.h));
+  if(sw<8||sh<8)return null;
+  const orig=originalCtx.getImageData(sx,sy,sw,sh).data;
+  const clean=cleanedCtx?cleanedCtx.getImageData(sx,sy,sw,sh).data:null;
+  const stride=sw*sh>45000?2:1;
+  const gw=Math.ceil(sw/stride),gh=Math.ceil(sh/stride);
+  const darkGrid=new Uint8Array(gw*gh);
+  let darkCount=0,total=0;
+  for(let gy=0;gy<gh;gy++){
+    const py=Math.min(sh-1,gy*stride);
+    for(let gx=0;gx<gw;gx++){
+      const px=Math.min(sw-1,gx*stride);
+      const i=(py*sw+px)*4;
+      const lum=orig[i]*.2126+orig[i+1]*.7152+orig[i+2]*.0722;
+      const sat=Math.max(orig[i],orig[i+1],orig[i+2])-Math.min(orig[i],orig[i+1],orig[i+2]);
+      total++;
+      if(lum<46&&sat<55){darkGrid[gy*gw+gx]=1;darkCount++;}
+    }
+  }
+  const hasDarkOutline=total>0&&(darkCount/total)>=0.045;
+  const fillPixels=[];
+  for(let gy=1;gy<gh-1;gy++){
+    const py=Math.min(sh-1,gy*stride);
+    for(let gx=1;gx<gw-1;gx++){
+      if(darkGrid[gy*gw+gx])continue;
+      const px=Math.min(sw-1,gx*stride);
+      const i=(py*sw+px)*4;
+      const c=[orig[i],orig[i+1],orig[i+2]];
+      const lum=luma(c);
+      const sat=Math.max(c[0],c[1],c[2])-Math.min(c[0],c[1],c[2]);
+      if(clean){
+        const diff=colorDist(c,[clean[i],clean[i+1],clean[i+2]]);
+        if(diff>=38&&(lum>95||sat>65)){fillPixels.push({c,lum,sat,y:gy/gh});}
+      }else if(hasDarkOutline&&(lum>205||sat>95)){
+        let nearDark=false;
+        for(let dy=-3;dy<=3&&!nearDark;dy++){
+          const ny=gy+dy;if(ny<0||ny>=gh)continue;
+          for(let dx=-3;dx<=3;dx++){
+            const nx=gx+dx;if(nx<0||nx>=gw)continue;
+            if(darkGrid[ny*gw+nx]){nearDark=true;break;}
+          }
+        }
+        if(nearDark)fillPixels.push({c,lum,sat,y:gy/gh});
+      }
+    }
+  }
+  if(fillPixels.length<12)return hasDarkOutline?{hasDarkOutline:true,topRgb:null,botRgb:null}:null;
+  const dom=findDominantColor(fillPixels.map(p=>p.c));
+  const core=fillPixels.filter(p=>colorDist(p.c,dom.color)<=85);
+  const pool=(core.length>=8?core:fillPixels).slice().sort((a,b)=>b.lum-a.lum);
+  const topSlice=pool.slice(0,Math.max(3,Math.floor(pool.length*0.32)));
+  const botSlice=pool.slice(Math.max(0,Math.floor(pool.length*0.68)));
+  const topRgb=[0,1,2].map(k=>median(topSlice.map(p=>p.c[k])));
+  const botRgb=[0,1,2].map(k=>median(botSlice.map(p=>p.c[k])));
+  return {hasDarkOutline,topRgb,botRgb};
+}
+
+function buildVerticalTokens(text){
+  const compact=String(text??'').replace(/\s+/g,'');
+  const units=compact.match(/[!?！？…~～]+|\d+|[A-Za-z]{1,2}|./gu)??[];
+  return units.filter(Boolean);
+}
+
+function fitVerticalStack(ctx,tokens,availW,availH,maxSize,weight,minFont=12){
+  if(!tokens.length)return null;
+  const lineRatio=1.03;
+  let size=Math.min(Math.round(maxSize),Math.floor(availH/Math.max(1,tokens.length*lineRatio)));
+  size=Math.max(minFont,size);
+  for(;size>=minFont;size--){
+    ctx.font=`${weight} ${size}px ${FONT_FAMILY}`;
+    if(size*tokens.length*lineRatio<=availH+1&&tokens.every(t=>ctx.measureText(t).width<=availW+1))break;
+  }
+  return {size:Math.max(minFont,size),lines:tokens,lineRatio};
+}
+
 export function typesetImage(document,image,regions,{guides=false,selected=-1}={}){
   const canvas=document.createElement('canvas');canvas.width=image.naturalWidth||image.width;canvas.height=image.naturalHeight||image.height;const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0,canvas.width,canvas.height);
-  // Sample from the untouched image so one erased block cannot alter another block's colors.
   const source=document.createElement('canvas');source.width=canvas.width;source.height=canvas.height;const original=source.getContext('2d');original.drawImage(image,0,0,source.width,source.height);
   const padPx=Math.max(3,Math.round(canvas.width/420));
   const meta=new Map();
@@ -583,15 +690,17 @@ export function typesetImage(document,image,regions,{guides=false,selected=-1}={
         return;
       }
       const cleanedColors=colorsAt(ctx,rawBox,canvas.width,canvas.height);
+      const popStyle=samplePopArtStyle(original,ctx,rawBox,canvas.width,canvas.height);
       const complexColors={...cleanedColors,complex:true};
       region.detectedBackground=complexColors.background;
-      region.detectedColor=complexColors.foreground;
-      meta.set(index,{colors:complexColors,textBox:pixelBox(region,canvas.width,canvas.height),isBubble:false,aiPatched:true,skipCanvasText:false});
+      region.detectedColor=popStyle?.topRgb?rgb(popStyle.topRgb):complexColors.foreground;
+      meta.set(index,{colors:complexColors,popStyle,textBox:pixelBox(region,canvas.width,canvas.height),isBubble:false,aiPatched:true,skipCanvasText:false});
       return;
     }
     const colors=colorsAt(original,rawBox,canvas.width,canvas.height);
+    const popStyle=colors.complex?samplePopArtStyle(original,null,rawBox,canvas.width,canvas.height):null;
     region.detectedBackground=colors.background;
-    region.detectedColor=colors.foreground;
+    region.detectedColor=popStyle?.topRgb?rgb(popStyle.topRgb):colors.foreground;
 
     let textBox=pixelBox(region,canvas.width,canvas.height);
     let isBubble=false;
@@ -610,7 +719,7 @@ export function typesetImage(document,image,regions,{guides=false,selected=-1}={
         ctx.restore();
       }
     }else if(region.background==='auto'&&colors.complex){
-      inpaintComplexBox(ctx,original,rawBox,canvas.width,canvas.height);
+      inpaintComplexBox(ctx,original,rawBox,canvas.width,canvas.height,Boolean(popStyle));
     }else{
       const radius=Math.min(14,Math.max(5,Math.min(rawBox.w,rawBox.h)*0.18));
       ctx.save();
@@ -619,7 +728,7 @@ export function typesetImage(document,image,regions,{guides=false,selected=-1}={
       ctx.fill();
       ctx.restore();
     }
-    meta.set(index,{colors,textBox,isBubble,aiPatched:false});
+    meta.set(index,{colors,popStyle,textBox,isBubble,aiPatched:false});
   });
 
   // Pass 2: Typeset razor-sharp Korean text on canvas (skipped only when AI already rendered styled typography).
@@ -636,28 +745,51 @@ export function typesetImage(document,image,regions,{guides=false,selected=-1}={
       return;
     }
     const colors=info?.colors;
+    const popStyle=info?.popStyle;
     const baseBox=info?.textBox??pixelBox(region,canvas.width,canvas.height);
     const box={...baseBox};
     const isBubble=info?.isBubble===true;
     const isComplex=colors?.complex===true||info?.aiPatched===true;
-    const padX=isBubble?Math.min(12,Math.max(5,Math.round(box.w*0.08))):Math.min(8,Math.max(3,Math.round(box.w*0.04)));
-    const padY=isBubble?Math.min(10,Math.max(4,Math.round(box.h*0.07))):Math.min(6,Math.max(2,Math.round(box.h*0.04)));
+    const compactLen=String(region.translation??'').replace(/\s+/g,'').length;
+    const isDisplayTitle=isComplex&&!isBubble&&compactLen>0&&compactLen<=14;
+
+    const padX=isBubble?Math.min(12,Math.max(5,Math.round(box.w*0.08))):isDisplayTitle?Math.max(4,Math.round(box.w*0.04)):Math.min(8,Math.max(3,Math.round(box.w*0.04)));
+    const padY=isBubble?Math.min(10,Math.max(4,Math.round(box.h*0.07))):isDisplayTitle?Math.max(4,Math.round(box.h*0.035)):Math.min(6,Math.max(2,Math.round(box.h*0.04)));
     const availW=Math.max(12,box.w-padX*2);
     const availH=Math.max(12,box.h-padY*2);
     const isDenseProse=!isBubble&&!isComplex&&region.translation.length>=24&&(region.align==='left'||box.w>box.h*3.6);
     const minFont=(isDenseProse&&!region.fontSize)?Math.max(12,Math.min(18,Math.round(canvas.width/115))):8;
-    const maxCap=isComplex
-      ?Math.max(26,canvas.width*0.068)
+    const maxCap=isDisplayTitle
+      ?Math.max(42,Math.round(Math.min(canvas.width*0.26,Math.max(availW,availH)*0.92)))
+      :isComplex
+      ?Math.max(28,canvas.width*0.085)
       :isBubble
       ?(region.translation.length<10?Math.max(20,Math.min(42,canvas.width*0.044)):Math.max(16,Math.min(34,canvas.width*0.036)))
       :Math.max(18,Math.min(38,canvas.width*0.04));
-    const autoInitial=Math.min(Math.max(minFont,availH*(isBubble?0.68:0.78)),maxCap,Math.sqrt((availW*availH)/Math.max(1.5,region.translation.length*(isBubble?0.78:0.72)))*(isBubble?1.1:1.2));
+    const autoInitial=isDisplayTitle
+      ?maxCap
+      :Math.min(Math.max(minFont,availH*(isBubble?0.68:0.78)),maxCap,Math.sqrt((availW*availH)/Math.max(1.5,region.translation.length*(isBubble?0.78:0.72)))*(isBubble?1.1:1.2));
     const initial=region.fontSize||Math.max(minFont,autoInitial);
-    const weight=isComplex?800:(isBubble||isDenseProse?600:700);
-    const {size,lines}=fitText(ctx,region.translation,availW,availH,initial,weight,minFont);
+    const weight=isDisplayTitle?900:isComplex?800:(isBubble||isDenseProse?600:700);
+
+    let {size,lines}=fitText(ctx,region.translation,availW,availH,initial,weight,minFont);
+    let lineRatio=isDenseProse?1.28:(isDisplayTitle?1.1:1.22);
+
+    // Automatic vertical column layout for tall vertical manga titles / SFX (e.g. ネル!!, マイクロビキニ, きて!!).
+    if(!region.fontSize&&isDisplayTitle&&box.h>=box.w*1.18&&!/\n/.test(region.translation)){
+      const vTokens=buildVerticalTokens(region.translation);
+      if(vTokens.length>=2&&vTokens.length<=10){
+        const vFit=fitVerticalStack(ctx,vTokens,availW*0.9,availH*0.94,maxCap,weight,minFont);
+        if(vFit&&vFit.size>=size*1.18){
+          size=vFit.size;
+          lines=vFit.lines;
+          lineRatio=vFit.lineRatio;
+        }
+      }
+    }
     region.renderedFontSize=size;
 
-    const lineHeight=size*(isDenseProse?1.28:1.22);
+    const lineHeight=size*lineRatio;
     const neededH=Math.ceil(lines.length*lineHeight+padY*2+4);
     if(isDenseProse&&neededH>box.h){
       box.h=Math.min(canvas.height-box.y,neededH);
@@ -668,13 +800,21 @@ export function typesetImage(document,image,regions,{guides=false,selected=-1}={
       ctx.restore();
     }
 
-    // Guard against low-contrast Vision color hints (e.g. default #000000 inside a black narration box).
     let fillColor=region.color==='auto'?region.detectedColor:region.color;
-    let fillRgb=parseHexRgb(fillColor)??colors?.foregroundRgb??[255,255,255];
-    if(region.color!=='auto'&&colors&&!isComplex&&Math.abs(luma(fillRgb)-colors.bgLuma)<75){
+    let fillRgb=parseHexRgb(fillColor)??popStyle?.topRgb??colors?.foregroundRgb??[255,255,255];
+    let usePopGradient=false;
+    if(isDisplayTitle&&popStyle?.topRgb&&popStyle?.botRgb){
+      const userRgb=parseHexRgb(region.color);
+      const userVivid=userRgb?(Math.max(userRgb[0],userRgb[1],userRgb[2])-Math.min(userRgb[0],userRgb[1],userRgb[2]))>55:false;
+      if(region.color==='auto'||!userVivid||colorDist(userRgb,popStyle.topRgb)<95||colorDist(userRgb,popStyle.botRgb)<95){
+        usePopGradient=true;
+        fillRgb=popStyle.topRgb;
+      }
+    }
+    if(!usePopGradient&&region.color!=='auto'&&colors&&!isComplex&&Math.abs(luma(fillRgb)-colors.bgLuma)<75){
       fillColor=region.detectedColor;
       fillRgb=colors.foregroundRgb;
-    }else if(region.color!=='auto'&&isComplex){
+    }else if(!usePopGradient&&region.color!=='auto'&&isComplex){
       const sat=Math.max(fillRgb[0],fillRgb[1],fillRgb[2])-Math.min(fillRgb[0],fillRgb[1],fillRgb[2]);
       if(sat<=45&&Math.abs(luma(fillRgb)-(colors?.bgLuma??128))<75){
         fillColor=region.detectedColor;
@@ -684,27 +824,52 @@ export function typesetImage(document,image,regions,{guides=false,selected=-1}={
 
     ctx.save();
     ctx.direction=/\p{Script=Arabic}/u.test(region.translation)?'rtl':'ltr';
-    ctx.beginPath();ctx.rect(box.x-6,box.y-6,box.w+12,box.h+12);ctx.clip();
+    const clipPad=isComplex?Math.max(14,Math.round(size*0.36)):6;
+    ctx.beginPath();ctx.rect(box.x-clipPad,box.y-clipPad,box.w+clipPad*2,box.h+clipPad*2);ctx.clip();
     ctx.font=`${weight} ${size}px ${FONT_FAMILY}`;
-    ctx.fillStyle=fillColor;
     ctx.textBaseline='middle';
-    const align=region.align||'center';
+    const align=(isDisplayTitle&&lines.length>=2)?'center':(region.align||'center');
     ctx.textAlign=align;
     const x=align==='left'?box.x+padX:align==='right'?box.x+box.w-padX:box.x+box.w/2;
-    const top=isDenseProse?box.y+padY+lineHeight/2:box.y+(box.h-lines.length*lineHeight)/2+lineHeight/2;
+    const blockTop=box.y+(box.h-lines.length*lineHeight)/2;
+    const top=isDenseProse?box.y+padY+lineHeight/2:blockTop+lineHeight/2;
+
+    let fillPaint=fillColor;
+    if(usePopGradient){
+      const grad=ctx.createLinearGradient(0,blockTop,0,blockTop+Math.max(lineHeight,lines.length*lineHeight));
+      grad.addColorStop(0,rgb(popStyle.topRgb));
+      grad.addColorStop(1,rgb(popStyle.botRgb));
+      fillPaint=grad;
+    }
 
     if(isComplex&&region.background==='auto'){
-      const darkText=luma(fillRgb)<128;
+      const darkOutline=popStyle?.hasDarkOutline||(luma(fillRgb)>=115);
       ctx.lineJoin='round';
+      ctx.lineCap='round';
       ctx.miterLimit=2;
-      ctx.shadowColor=darkText?'rgba(255,255,255,0.5)':'rgba(0,0,0,0.68)';
-      ctx.shadowBlur=Math.max(4,size*0.2);
-      ctx.lineWidth=Math.max(4,size*0.22);
-      ctx.strokeStyle=darkText?'rgba(255,255,255,0.96)':'rgba(10,14,22,0.95)';
-      lines.forEach((line,i)=>ctx.strokeText(line,x,top+i*lineHeight));
-      ctx.shadowColor='transparent';
-      ctx.shadowBlur=0;
+      if(isDisplayTitle){
+        const outerW=Math.max(5,size*0.24);
+        const offX=Math.max(1.5,size*0.032),offY=Math.max(2,size*0.045);
+        ctx.strokeStyle=darkOutline?'rgba(8,10,16,0.92)':'rgba(255,255,255,0.92)';
+        ctx.lineWidth=outerW;
+        lines.forEach((line,i)=>ctx.strokeText(line,x+offX,top+i*lineHeight+offY));
+        ctx.strokeStyle=darkOutline?'#0b0d13':'#ffffff';
+        ctx.lineWidth=outerW;
+        lines.forEach((line,i)=>ctx.strokeText(line,x,top+i*lineHeight));
+        ctx.strokeStyle=fillPaint;
+        ctx.lineWidth=Math.max(1.5,size*0.05);
+        lines.forEach((line,i)=>ctx.strokeText(line,x,top+i*lineHeight));
+      }else{
+        ctx.shadowColor=darkOutline?'rgba(0,0,0,0.68)':'rgba(255,255,255,0.5)';
+        ctx.shadowBlur=Math.max(4,size*0.2);
+        ctx.lineWidth=Math.max(4,size*0.22);
+        ctx.strokeStyle=darkOutline?'rgba(10,14,22,0.95)':'rgba(255,255,255,0.96)';
+        lines.forEach((line,i)=>ctx.strokeText(line,x,top+i*lineHeight));
+        ctx.shadowColor='transparent';
+        ctx.shadowBlur=0;
+      }
     }
+    ctx.fillStyle=fillPaint;
     lines.forEach((line,i)=>ctx.fillText(line,x,top+i*lineHeight));
     ctx.restore();
 

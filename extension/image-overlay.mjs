@@ -1,5 +1,5 @@
 import {rpc} from './rpc.mjs';
-import {imageFrom,prepareImage,stitchCaptures,sliceImageTiles,mergeTileRegions,downloadImage} from './image-utils.mjs';
+import {imageFrom,prepareImage,stitchCaptures,sliceImageTiles,mergeTileRegions,dedupeRegions,downloadImage} from './image-utils.mjs';
 import {typesetImage,planAiCropRegions} from './typesetter.mjs';
 import {TypesetEditor,EDITOR_CSS} from './typeset-editor.mjs';
 import {languageBadge} from './language-badge.mjs';
@@ -316,13 +316,14 @@ export class ImageOverlays {
       }
       const latestSrc=isImg?(job.image.currentSrc||job.image.src):job.src;
       if(job.epoch!==this.epoch||!job.image.isConnected||(isImg&&latestSrc&&job.src&&latestSrc!==job.src))return;
+      if(result.regions?.length>1)result.regions=dedupeRegions(result.regions);
       if(!result.regions?.length){if(!batchMode)this.reportProgress({stage:'인식된 글자 없음',detail:'이미지에서 식질할 글자를 찾지 못했습니다.',percent:100,state:'done',done:true});return {ok:true,empty:true};}
       for(const region of result.regions)requireTarget(region.original,region.translation,result.targetLanguage??'ko');
       let aiEditedCount=0,aiFailedCount=0,aiLastError='';
       const editMode=settings.imageEditMode??'canvas';
-      const styleMode=editMode==='hybrid_styled'?'styled_text':'clean_plate';
+      const styleMode=(editMode==='hybrid_styled'||editMode==='all_ai_styled')?'styled_text':'clean_plate';
       const aiActionLabel=styleMode==='styled_text'?'AI 특수폰트 식질':'AI 배경 복원';
-      if(editMode==='hybrid'||editMode==='hybrid_styled'||editMode==='all_ai'){
+      if(['hybrid','hybrid_styled','all_ai','all_ai_styled'].includes(editMode)){
         const crops=planAiCropRegions(this.document,image,result.regions,editMode);
         if(crops.length){
           let completed=0;

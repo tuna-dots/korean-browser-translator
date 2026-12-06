@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeTileRegions } from '../extension/image-utils.mjs';
+import { mergeTileRegions, dedupeRegions } from '../extension/image-utils.mjs';
 import { wrapText, fitText } from '../extension/typesetter.mjs';
 
 test('mergeTileRegions maps tile-local coordinates to full image and deduplicates overlap boxes', () => {
@@ -42,6 +42,18 @@ test('mergeTileRegions maps tile-local coordinates to full image and deduplicate
   assert.equal(merged.regions[2].translation, '또 봐요');
   // Bottom box y should map near (1500 + 0.8 * 1700) / 3200 * 1000 = 893.8
   assert.ok(merged.regions[2].box[1] > 880 && merged.regions[2].box[1] < 910);
+});
+
+test('dedupeRegions removes nested substring fragments while preserving distinct adjacent vertical columns', () => {
+  const input = [
+    { box: [45, 362, 175, 115], original: 'マイ', translation: '마이', align: 'center', color: 'auto' },
+    { box: [48, 360, 295, 588], original: 'マイクロビキニ', translation: '마이크로 비키니', align: 'center', color: 'auto' },
+    { box: [25, 682, 180, 292], original: 'きて!!', translation: '입어줘!!', align: 'center', color: 'auto' },
+    { box: [868, 828, 102, 74], original: 'DOJIN R-18 ADULT ONLY', translation: '동인 R-18 성인 전용', align: 'center', color: 'auto' },
+    { box: [880, 875, 78, 24], original: 'ADULT ONLY', translation: '성인 전용', align: 'center', color: 'auto' },
+  ];
+  const out = dedupeRegions(input);
+  assert.deepEqual(out.map(r => r.translation), ['마이크로 비키니', '입어줘!!', '동인 R-18 성인 전용']);
 });
 
 test('wrapText wraps Korean sentences on word boundaries before splitting characters', () => {

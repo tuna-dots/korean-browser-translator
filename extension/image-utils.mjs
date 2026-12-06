@@ -119,7 +119,9 @@ export function sliceImageTiles(image, { enabled = true, quality = 'balanced', r
   const width = image.naturalWidth || image.width;
   const height = image.naturalHeight || image.height;
   const tileTargetH = Math.max(1200, Math.min(1800, Math.round(width * 1.45)));
-  const shouldTile = enabled && (height > 1900 || (height > 1400 && height / Math.max(1, width) >= 1.55));
+  // Standard single manga pages/covers have aspect ratio ~1.41 (even at 1400x2050+). Only slice true tall vertical strips/webtoons.
+  const aspect = height / Math.max(1, width);
+  const shouldTile = enabled && ((height > 1800 && aspect >= 1.78) || height > 3400);
   if (!shouldTile) {
     return [{
       x: 0, y: 0, w: width, h: height,
@@ -148,28 +150,57 @@ export function sliceImageTiles(image, { enabled = true, quality = 'balanced', r
   return tiles;
 }
 
-function boxIoU(a, b) {
+function boxIntersection(a, b) {
   const ax2 = a[0] + a[2], ay2 = a[1] + a[3];
   const bx2 = b[0] + b[2], by2 = b[1] + b[3];
   const ix = Math.max(0, Math.min(ax2, bx2) - Math.max(a[0], b[0]));
   const iy = Math.max(0, Math.min(ay2, by2) - Math.max(a[1], b[1]));
-  const inter = ix * iy;
+  return ix * iy;
+}
+
+function boxIoU(a, b) {
+  const inter = boxIntersection(a, b);
   if (!inter) return 0;
   const union = a[2] * a[3] + b[2] * b[3] - inter;
   return union > 0 ? inter / union : 0;
 }
 
+function normText(s) {
+  return String(s ?? '').replace(/[\s\p{P}\p{S}]+/gu, '').toLowerCase();
+}
+
 function isOverlapDuplicate(existing, candidate) {
   const iou = boxIoU(existing.box, candidate.box);
   if (iou >= 0.42) return true;
-  const [ex, ey, ew, eh] = existing.box;
-  const [cx, cy, cw, ch] = candidate.box;
-  const cMidX = cx + cw / 2, cMidY = cy + ch / 2;
-  const inside = cMidX >= ex && cMidX <= ex + ew && cMidY >= ey && cMidY <= ey + eh;
-  if (inside && iou >= 0.2) return true;
-  const norm = s => String(s ?? '').replace(/\s+/g, '').toLowerCase();
-  if (iou >= 0.22 && norm(existing.original) && norm(existing.original) === norm(candidate.original)) return true;
+  const inter = boxIntersection(existing.box, candidate.box);
+  if (!inter) return false;
+  const areaE = Math.max(1, existing.box[2] * existing.box[3]);
+  const areaC = Math.max(1, candidate.box[2] * candidate.box[3]);
+  const containment = inter / Math.min(areaE, areaC);
+  const eo = normText(existing.original), co = normText(candidate.original);
+  const et = normText(existing.translation), ct = normText(candidate.translation);
+  const textRelated = (eo && co && (eo.includes(co) || co.includes(eo)))
+    || (et && ct && (et.includes(ct) || ct.includes(et)));
+  if (containment >= 0.52 && textRelated) return true;
+  if (iou >= 0.2 && eo && eo === co) return true;
   return false;
+}
+
+export function dedupeRegions(regions) {
+  if (!Array.isArray(regions) || regions.length <= 1) return regions ?? [];
+  const kept = [];
+  for (const region of regions) {
+    const dupIndex = kept.findIndex(item => isOverlapDuplicate(item, region));
+    if (dupIndex === -1) {
+      kept.push(region);
+    } else {
+      const prev = kept[dupIndex];
+      const prevScore = (normText(prev.original).length * 10) + (prev.box[2] * prev.box[3]) * 0.001;
+      const nextScore = (normText(region.original).length * 10) + (region.box[2] * region.box[3]) * 0.001;
+      if (nextScore > prevScore) kept[dupIndex] = region;
+    }
+  }
+  return kept;
 }
 
 export function mergeTileRegions(tileResults, imageWidth, imageHeight) {

@@ -1,6 +1,6 @@
 import{rpc}from './rpc.mjs';
 import{languageBadge}from './language-badge.mjs';
-import{imageFrom,prepareImage,sliceImageTiles,mergeTileRegions}from './image-utils.mjs';
+import{imageFrom,prepareImage,sliceImageTiles,mergeTileRegions,dedupeRegions}from './image-utils.mjs';
 import{TypesetEditor,EDITOR_CSS}from './typeset-editor.mjs';
 import{planAiCropRegions}from './typesetter.mjs';
 import{requireTarget,targetName}from '../shared/target-language.mjs';
@@ -41,9 +41,10 @@ async function translateImage(retryToken){if(!dataUrl||$('translate').disabled)r
     }
     result=mergeTileRegions(tileResults,img.naturalWidth||img.width,img.naturalHeight||img.height);
   }
+  if(result.regions?.length>1)result.regions=dedupeRegions(result.regions);
   const editMode=settings.settings?.imageEditMode??'canvas';
-  const styleMode=editMode==='hybrid_styled'?'styled_text':'clean_plate';
-  if($('typeset').checked&&result.regions?.length&&(editMode==='hybrid'||editMode==='hybrid_styled'||editMode==='all_ai')){
+  const styleMode=(editMode==='hybrid_styled'||editMode==='all_ai_styled')?'styled_text':'clean_plate';
+  if($('typeset').checked&&result.regions?.length&&['hybrid','hybrid_styled','all_ai','all_ai_styled'].includes(editMode)){
     const crops=planAiCropRegions(document,img,result.regions,editMode);
     if(crops.length){
       let done=0;

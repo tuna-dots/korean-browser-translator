@@ -1,4 +1,4 @@
-# 한국어 번역기 — YouTube · X · 웹 이미지 번역기 (v1.3.5)
+# 한국어 번역기 — YouTube · X · 웹 이미지 번역기 (v1.3.6)
 
 <p align="center">
   <img src="docs/poster-01-hero.png" alt="한국어 번역기 v1.2.0 표지" width="100%">
@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/tuna-dots/korean-browser-translator/releases/latest">
-    <img src="https://img.shields.io/badge/Download-v1.3.5%20Release-2563eb?style=for-the-badge&logo=github" alt="최신 릴리즈 다운로드">
+    <img src="https://img.shields.io/badge/Download-v1.3.6%20Release-2563eb?style=for-the-badge&logo=github" alt="최신 릴리즈 다운로드">
   </a>
   <a href="https://github.com/tuna-dots/korean-browser-translator/releases">
     <img src="https://img.shields.io/badge/All%20Releases-View%20Versions-0f172a?style=for-the-badge" alt="전체 릴리즈 보기">

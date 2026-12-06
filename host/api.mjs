@@ -518,7 +518,7 @@ function resolveImageModelFor(settings, provider) {
     const settings = await this.vault.settings();
     const resolvedStyleMode = styleMode === 'styled_text' || styleMode === 'clean_plate'
       ? styleMode
-      : (settings.imageEditMode === 'hybrid_styled' ? 'styled_text' : 'clean_plate');
+      : (['hybrid_styled', 'all_ai_styled'].includes(settings.imageEditMode) ? 'styled_text' : 'clean_plate');
     let provider = settings.imageEditProvider ?? 'auto';
     if (provider === 'auto') {
       const preferred = settings.imageProvider && settings.imageProvider !== 'same' ? settings.imageProvider : (settings.provider ?? 'chatgpt_oauth');

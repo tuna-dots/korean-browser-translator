@@ -87,20 +87,21 @@ export function wrapText(context,text,width){
   return wrapGreedy(context,text,width);
 }
 
-export function fitText(context,text,width,height,initialSize,weight=700){
+export function fitText(context,text,width,height,initialSize,weight=700,minSize=8){
+  const floor=Math.max(8,Math.round(minSize));
   const shortWords=String(text??'').trim().split(/\s+/).filter(w=>w.length>0&&w.length<=10);
-  let size=Math.max(8,Math.round(initialSize));
+  let size=Math.max(floor,Math.round(initialSize));
   let lines=[];
-  for(;size>=8;size--){
+  for(;size>=floor;size--){
     context.font=`${weight} ${size}px ${FONT_FAMILY}`;
     // Avoid breaking normal Korean words mid-word unless font size is already tiny.
-    const wordsFit=size<=11||shortWords.every(w=>context.measureText(w).width<=width+0.5);
+    const wordsFit=size<=Math.max(11,floor)||shortWords.every(w=>context.measureText(w).width<=width+0.5);
     if(!wordsFit)continue;
     lines=wrapText(context,text,width);
     const lh=size*1.22;
     if(lines.length*lh<=height&&lines.every(line=>context.measureText(line).width<=width+0.5))break;
   }
-  return {size:Math.max(8,size),lines};
+  return {size:Math.max(floor,size),lines};
 }
 
 function colorDist(a,b){
@@ -388,11 +389,13 @@ export function typesetImage(document,image,regions,{guides=false,selected=-1}={
     region.detectedColor=colors.foreground;
 
     let textBox=pixelBox(region,canvas.width,canvas.height);
+    let isBubble=false;
     if(region.background==='auto'&&!colors.complex){
       const bubble=detectBubbleInterior(original,rawBox,colors.backgroundRgb,canvas.width,canvas.height);
       if(bubble){
         paintBubbleMask(ctx,bubble,colors.background);
         textBox=bubble.textBox;
+        isBubble=true;
       }else{
         const radius=Math.min(16,Math.max(6,Math.min(rawBox.w,rawBox.h)*0.22));
         ctx.save();
@@ -411,7 +414,7 @@ export function typesetImage(document,image,regions,{guides=false,selected=-1}={
       ctx.fill();
       ctx.restore();
     }
-    meta.set(index,{colors,textBox});
+    meta.set(index,{colors,textBox,isBubble});
   });
 
   // Pass 2: Typeset translated Korean text with balanced line wrapping and crisp manga typography.
@@ -419,16 +422,30 @@ export function typesetImage(document,image,regions,{guides=false,selected=-1}={
     if(region.hidden)return;
     const info=meta.get(index);
     const colors=info?.colors;
-    const box=info?.textBox??pixelBox(region,canvas.width,canvas.height);
+    const baseBox=info?.textBox??pixelBox(region,canvas.width,canvas.height);
+    const box={...baseBox};
     const padX=Math.min(8,Math.max(3,Math.round(box.w*0.05)));
     const padY=Math.min(6,Math.max(2,Math.round(box.h*0.04)));
     const availW=Math.max(12,box.w-padX*2);
     const availH=Math.max(12,box.h-padY*2);
-    const autoInitial=Math.min(availH*0.72,Math.max(18,canvas.width*0.055),Math.sqrt((availW*availH)/Math.max(1.5,region.translation.length*0.75))*1.18);
-    const initial=region.fontSize||autoInitial;
-    const weight=colors?.complex?800:700;
-    const {size,lines}=fitText(ctx,region.translation,availW,availH,initial,weight);
+    const isDenseProse=!info?.isBubble&&!colors?.complex&&region.translation.length>=24&&(region.align==='left'||box.w>box.h*3.6);
+    const minFont=(isDenseProse&&!region.fontSize)?Math.max(12,Math.min(18,Math.round(canvas.width/115))):8;
+    const autoInitial=Math.min(Math.max(minFont,availH*0.72),Math.max(18,canvas.width*0.055),Math.sqrt((availW*availH)/Math.max(1.5,region.translation.length*0.75))*1.18);
+    const initial=region.fontSize||Math.max(minFont,autoInitial);
+    const weight=colors?.complex?800:(isDenseProse?600:700);
+    const {size,lines}=fitText(ctx,region.translation,availW,availH,initial,weight,minFont);
     region.renderedFontSize=size;
+
+    const lineHeight=size*(isDenseProse?1.28:1.22);
+    const neededH=Math.ceil(lines.length*lineHeight+padY*2+4);
+    if(isDenseProse&&neededH>box.h){
+      box.h=Math.min(canvas.height-box.y,neededH);
+      ctx.save();
+      drawRoundedRect(ctx,Math.max(0,box.x-2),Math.max(0,box.y-2),Math.min(canvas.width-Math.max(0,box.x-2),box.w+4),Math.min(canvas.height-Math.max(0,box.y-2),box.h+4),6);
+      ctx.fillStyle=region.background==='auto'?(colors?.background??'rgb(24,26,30)'):region.background;
+      ctx.fill();
+      ctx.restore();
+    }
 
     ctx.save();
     ctx.direction=/\p{Script=Arabic}/u.test(region.translation)?'rtl':'ltr';
@@ -439,8 +456,7 @@ export function typesetImage(document,image,regions,{guides=false,selected=-1}={
     const align=region.align||'center';
     ctx.textAlign=align;
     const x=align==='left'?box.x+padX:align==='right'?box.x+box.w-padX:box.x+box.w/2;
-    const lineHeight=size*1.22;
-    const top=box.y+(box.h-lines.length*lineHeight)/2+lineHeight/2;
+    const top=isDenseProse?box.y+padY+lineHeight/2:box.y+(box.h-lines.length*lineHeight)/2+lineHeight/2;
 
     if(colors?.complex&&region.background==='auto'){
       const darkText=luma(colors.foregroundRgb)<128;

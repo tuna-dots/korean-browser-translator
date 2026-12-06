@@ -12,24 +12,37 @@ async function show(value){const target=value.targetLanguage??settings.settings?
 }
 function preview(url,image=null){dataUrl=url;sourceImage=image;$('preview').src=url;$('preview').hidden=false;$('translate').disabled=false;}
 $('file').onchange=async()=>{const file=$('file').files[0];if(!file)return;try{if(!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type)||file.size>20*1024*1024)throw new Error('지원되는 이미지 형식과 20MB 크기 제한을 확인해 주세요.');const url=URL.createObjectURL(file);try{const loaded=await imageFrom(url);const fullCanvas=document.createElement('canvas');fullCanvas.width=loaded.naturalWidth||loaded.width;fullCanvas.height=loaded.naturalHeight||loaded.height;fullCanvas.getContext('2d').drawImage(loaded,0,0);const fullImage=await imageFrom(fullCanvas.toDataURL('image/png'));preview(prepareImage(fullImage,null,null,document,{quality:settings.settings?.imageQuality??'balanced'}),fullImage);}finally{URL.revokeObjectURL(url);}feedback('미리보기 이미지 영역을 확인한 뒤 번역하세요.');}catch(e){dataUrl='';sourceImage=null;$('translate').disabled=true;feedback(e.message,true);}};
-async function translateImage(retryToken){if(!dataUrl||$('translate').disabled)return;const original=dataUrl;$('translate').disabled=true;$('translate').classList.add('busy');feedback('이미지 인식·번역 중…');try{
+let activeResultStreamId='';let resultStageText='이미지 인식·번역 중…';let resultStartAt=0;let resultTimer=null;
+function formatElapsed(ms){const s=Math.max(0,Math.floor(ms/1000));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;}
+function startResultTicker(label){resultStageText=label;if(!resultStartAt)resultStartAt=Date.now();feedback(`${resultStageText} (${formatElapsed(Date.now()-resultStartAt)})`);if(!resultTimer)resultTimer=setInterval(()=>feedback(`${resultStageText} (${formatElapsed(Date.now()-resultStartAt)})`),1000);}
+function stopResultTicker(){clearInterval(resultTimer);resultTimer=null;resultStartAt=0;activeResultStreamId='';}
+chrome.runtime.onMessage?.addListener((message,sender)=>{
+  if(sender.id!==chrome.runtime.id||message?.type!=='TRANSLATION_PROGRESS'||!activeResultStreamId||message.streamId!==activeResultStreamId)return;
+  const labels={queued:'번역 대기열에서 순서를 기다리는 중…',sent:'AI 모델에 이미지를 전송해 분석 중…',receiving:'AI가 글자 위치와 번역을 생성하는 중…',progress:'AI가 번역 결과를 스트리밍하는 중…',retry:'응답 형식을 확인해 재요청하는 중…'};
+  if(labels[message.phase])startResultTicker(labels[message.phase]);
+});
+async function translateImage(retryToken){if(!dataUrl||$('translate').disabled)return;const original=dataUrl;$('translate').disabled=true;$('translate').classList.add('busy');resultStartAt=Date.now();startResultTicker('이미지 준비 및 번역 요청 중…');try{
   const img=sourceImage??await imageFrom(dataUrl);
   const tiles=retryToken||!$('typeset').checked?[{x:0,y:0,w:img.naturalWidth||img.width,h:img.naturalHeight||img.height,dataUrl}]:sliceImageTiles(img,{enabled:settings.settings?.imageTiling!==false,quality:settings.settings?.imageQuality??'balanced',document});
   let result;
   if(tiles.length===1){
-    result=await rpc(retryToken?'RETRY_TRANSLATION':'RESULT_IMAGE',retryToken?{retryToken}:{dataUrl:tiles[0].dataUrl,mode:$('mode').value,typeset:$('typeset').checked});
+    const streamId=crypto.randomUUID();activeResultStreamId=streamId;
+    startResultTicker('AI 모델에 이미지를 전송해 분석 중…');
+    result=await rpc(retryToken?'RETRY_TRANSLATION':'RESULT_IMAGE',retryToken?{retryToken,streamId}:{dataUrl:tiles[0].dataUrl,mode:$('mode').value,typeset:$('typeset').checked,streamId});
   }else{
     const tileResults=[];
     for(let i=0;i<tiles.length;i++){
-      feedback(`긴 이미지를 분할해 번역 중… (${i+1}/${tiles.length} 조각)`);
-      const part=await rpc('RESULT_IMAGE',{dataUrl:tiles[i].dataUrl,mode:$('mode').value,typeset:true});
+      const streamId=crypto.randomUUID();activeResultStreamId=streamId;
+      startResultTicker(`긴 이미지 분할 번역 중… (${i+1}/${tiles.length} 조각)`);
+      const part=await rpc('RESULT_IMAGE',{dataUrl:tiles[i].dataUrl,mode:$('mode').value,typeset:true,streamId});
       tileResults.push({tile:tiles[i],result:part});
     }
     result=mergeTileRegions(tileResults,img.naturalWidth||img.width,img.naturalHeight||img.height);
   }
+  stopResultTicker();
   await show(result);
   feedback($('typeset').checked?'이미지 번역·식질을 완료했습니다. 아래에서 보정하고 PNG로 저장할 수 있습니다.':'이미지 번역을 완료했습니다.');
-}catch(e){feedback(e.message,true,()=>{if(dataUrl!==original){feedback('이미지가 변경되었습니다. 이 이미지 번역을 눌러 주세요.');return;}return translateImage(e.retryToken);});}finally{$('translate').disabled=false;$('translate').classList.remove('busy');}}
+}catch(e){stopResultTicker();feedback(e.message,true,()=>{if(dataUrl!==original){feedback('이미지가 변경되었습니다. 이 이미지 번역을 눌러 주세요.');return;}return translateImage(e.retryToken);});}finally{stopResultTicker();$('translate').disabled=false;$('translate').classList.remove('busy');}}
 $('translate').onclick=()=>translateImage();
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('translation').textContent);feedback('번역문을 복사했습니다.');}catch{feedback('복사할 수 없습니다. 번역문을 직접 선택해 주세요.',true);}};
 const settings=await chrome.storage.local.get('settings');$('mode').value=settings.settings?.imageMode??'vision';$('translation').style.fontSize=`${settings.settings?.fontSize??16}px`;

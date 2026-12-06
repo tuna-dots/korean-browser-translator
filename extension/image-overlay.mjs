@@ -64,7 +64,7 @@ function findBackgroundImageTarget(doc) {
 }
 
 export class ImageOverlays {
-  constructor(document,notice,getSettings=()=>({imageTiling:true,imageQuality:'balanced'})){this.document=document;this.notice=notice;this.getSettings=getSettings;this.jobs=new Map();this.live=new Map();this.contextTarget=null;this.epoch=0;
+  constructor(document,notice,getSettings=()=>({imageTiling:true,imageQuality:'balanced'}),progress=null){this.document=document;this.notice=notice;this.getSettings=getSettings;this.progress=progress;this.jobs=new Map();this.live=new Map();this.activeStreams=new Map();this.contextTarget=null;this.epoch=0;
     document.addEventListener('contextmenu',event=>{
       let hit=event.target?.closest?.('img,canvas')??null;
       if(!hit&&typeof document.elementsFromPoint==='function'){
@@ -228,13 +228,51 @@ export class ImageOverlays {
       window.scrollTo({left:job.savedScrollX??0,top:job.savedScrollY??0,behavior:'instant'});
     }
   }
-  async start(message,retryJob,retryToken){const job=retryJob??this.jobs.get(message.job);if(!job)return {ok:false};const isImg=job.image.tagName==='IMG';const currentSrc=isImg?(job.image.currentSrc||job.image.src):job.src;if(job.epoch!==this.epoch||!job.image.isConnected||(isImg&&currentSrc&&job.src&&currentSrc!==job.src)){if(!message.batchLabel)this.notice('이미지가 변경되었습니다. 현재 이미지에서 번역을 다시 실행해 주세요.');return {ok:false};}this.jobs.delete(message.job);this.notice(message.batchLabel?`${message.batchLabel} 번역·식질 중…`:'이미지 글자를 번역하고 식질하는 중입니다…');
+  reportProgress(info,retry,error){
+    if(this.progress)this.progress(info,retry,error);
+    else this.notice(info.detail||info.stage,retry,error,info.done===true);
+  }
+  handleStreamPhase(streamId,phase){
+    const ctx=this.activeStreams.get(streamId);
+    if(!ctx)return;
+    const phaseMeta={
+      queued:{label:'번역 대기 중',detail:'요청 대기열에서 순서를 기다리는 중입니다…',frac:0.18,state:'waiting'},
+      sent:{label:'AI 분석 요청 중',detail:'AI 모델에 이미지를 보내 글자와 위치를 분석하는 중입니다…',frac:0.42,state:'working'},
+      receiving:{label:'번역 결과 수신 중',detail:'AI가 글자 영역과 번역문을 생성하는 중입니다…',frac:Math.min(0.88,(ctx.lastFrac??0.58)+0.04),state:'working'},
+      progress:{label:'번역 결과 수신 중',detail:'AI가 번역문을 스트리밍하는 중입니다…',frac:Math.min(0.88,(ctx.lastFrac??0.6)+0.04),state:'working'},
+      retry:{label:'응답 보정 재요청 중',detail:'응답 형식을 확인하고 한 번 더 요청하는 중입니다…',frac:0.55,state:'waiting'},
+    }[phase];
+    if(!phaseMeta)return;
+    ctx.lastFrac=phaseMeta.frac;
+    const pct=ctx.rangeStart+(ctx.rangeEnd-ctx.rangeStart)*phaseMeta.frac;
+    this.reportProgress({
+      stage:`${ctx.prefix}${phaseMeta.label}`,
+      detail:ctx.tileLabel?`${ctx.tileLabel} · ${phaseMeta.detail}`:phaseMeta.detail,
+      percent:pct,
+      state:phaseMeta.state,
+    });
+  }
+  async start(message,retryJob,retryToken){const job=retryJob??this.jobs.get(message.job);if(!job)return {ok:false};const isImg=job.image.tagName==='IMG';const currentSrc=isImg?(job.image.currentSrc||job.image.src):job.src;if(job.epoch!==this.epoch||!job.image.isConnected||(isImg&&currentSrc&&job.src&&currentSrc!==job.src)){if(!message.batchLabel)this.notice('이미지가 변경되었습니다. 현재 이미지에서 번역을 다시 실행해 주세요.');return {ok:false};}this.jobs.delete(message.job);
+    const batchMode=Boolean(message.batchLabel);
+    const batchIdx=Number.isInteger(message.batchIndex)?message.batchIndex:0;
+    const batchTotal=Number.isInteger(message.batchTotal)&&message.batchTotal>0?message.batchTotal:1;
+    const spanStart=batchMode?(batchIdx/batchTotal)*100:26;
+    const spanEnd=batchMode?((batchIdx+1)/batchTotal)*100:88;
+    const prefix=batchMode?`${message.batchLabel} · `:'2단계 · ';
+    this.reportProgress({
+      stage:`${prefix}이미지 분석 준비 중`,
+      detail:batchMode?'이미지 해상도와 영역을 준비하는 중입니다…':'이미지를 불러와 번역 요청을 준비하는 중입니다…',
+      percent:batchMode?Math.max(8,spanStart):28,
+      state:'working',
+      resetTimer:!batchMode&&Boolean(retryToken),
+    });
     try{
       const settings=this.getSettings();
       let image;
       if(message.directImage&&(job.image.tagName==='CANVAS'||(job.image.complete&&job.image.naturalWidth))){
         image=job.image;
       }else if(Array.isArray(message.captures)&&message.captures.length){
+        this.reportProgress({stage:`${prefix}캡처 이미지 이어붙이는 중`,detail:`캡처한 ${message.captures.length}개 구간을 한 장으로 합치는 중입니다…`,percent:spanStart+(spanEnd-spanStart)*0.08,state:'working'});
         const stitched=await stitchCaptures(message.captures,message.fullWidth,message.fullHeight,this.document);
         image=await imageFrom(stitched.toDataURL('image/png'));
       }else if(message.originalImage){
@@ -251,34 +289,76 @@ export class ImageOverlays {
       const tiles=retryToken?[{x:0,y:0,w:imgW,h:imgH,dataUrl:message.dataUrl??prepareImage(image,null,null,this.document,{quality:settings.imageQuality})}]:sliceImageTiles(image,{enabled:settings.imageTiling!==false,quality:settings.imageQuality,document:this.document});
       let result;
       if(tiles.length===1){
-        result=await rpc(retryToken?'RETRY_TRANSLATION':'IMAGE_TRANSLATE',retryToken?{retryToken}:{job:message.job,dataUrl:tiles[0].dataUrl});
+        const streamId=crypto.randomUUID();
+        this.activeStreams.set(streamId,{prefix,tileLabel:'',rangeStart:spanStart,rangeEnd:spanEnd,lastFrac:0.2});
+        this.reportProgress({stage:`${prefix}AI 분석 요청 중`,detail:'AI 모델에 이미지를 보내 글자와 위치를 분석하는 중입니다…',percent:spanStart+(spanEnd-spanStart)*0.22,state:'working'});
+        try{
+          result=await rpc(retryToken?'RETRY_TRANSLATION':'IMAGE_TRANSLATE',retryToken?{retryToken,streamId}:{job:message.job,dataUrl:tiles[0].dataUrl,streamId});
+        }finally{this.activeStreams.delete(streamId);}
       }else{
         const tileResults=[];
         for(let i=0;i<tiles.length;i++){
           if(job.epoch!==this.epoch||!job.image.isConnected)return;
-          this.notice(`큰 이미지를 분할해 번역하는 중입니다… (${i+1}/${tiles.length} 조각)`);
-          const part=await rpc('IMAGE_TRANSLATE',{job:message.job,dataUrl:tiles[i].dataUrl,tileIndex:i,tileCount:tiles.length});
+          const tStart=spanStart+(spanEnd-spanStart)*(i/tiles.length);
+          const tEnd=spanStart+(spanEnd-spanStart)*((i+1)/tiles.length);
+          const tileLabel=`${i+1}/${tiles.length} 조각`;
+          const streamId=crypto.randomUUID();
+          this.activeStreams.set(streamId,{prefix,tileLabel,rangeStart:tStart,rangeEnd:tEnd,lastFrac:0.2});
+          this.reportProgress({stage:`${prefix}분할 번역 중 (${tileLabel})`,detail:`큰 이미지를 ${tiles.length}조각으로 나누어 번역하고 있습니다…`,percent:tStart+(tEnd-tStart)*0.15,state:'working'});
+          let part;
+          try{
+            part=await rpc('IMAGE_TRANSLATE',{job:message.job,dataUrl:tiles[i].dataUrl,tileIndex:i,tileCount:tiles.length,streamId});
+          }finally{this.activeStreams.delete(streamId);}
           tileResults.push({tile:tiles[i],result:part});
         }
         result=mergeTileRegions(tileResults,imgW,imgH);
       }
       const latestSrc=isImg?(job.image.currentSrc||job.image.src):job.src;
       if(job.epoch!==this.epoch||!job.image.isConnected||(isImg&&latestSrc&&job.src&&latestSrc!==job.src))return;
-      if(!result.regions?.length){if(!message.batchLabel)this.notice('이미지에서 식질할 글자를 찾지 못했습니다.',undefined,undefined,true);return {ok:true,empty:true};}
+      if(!result.regions?.length){if(!batchMode)this.reportProgress({stage:'인식된 글자 없음',detail:'이미지에서 식질할 글자를 찾지 못했습니다.',percent:100,state:'done',done:true});return {ok:true,empty:true};}
       for(const region of result.regions)requireTarget(region.original,region.translation,result.targetLanguage??'ko');
-      const output=typesetImage(this.document,image,result.regions).toDataURL('image/png');this.attach(job.image,job.src,image,result,output,job.viewportOverlay===true);if(!message.batchLabel)this.notice(`이미지 위에 ${targetName(result.targetLanguage)} 식질을 적용했습니다. 스크롤하며 보거나 툴바에서 보정·저장·원본 보기를 사용할 수 있습니다.`,undefined,undefined,true);
+      this.reportProgress({stage:batchMode?`${message.batchLabel} · 식질 렌더링 중`:'3단계 · 식질 렌더링 중',detail:`감지된 ${result.regions.length}개 글자 영역을 정리하고 ${targetName(result.targetLanguage)} 식질을 그리는 중입니다…`,percent:batchMode?Math.min(98,spanEnd):92,state:'working'});
+      const output=typesetImage(this.document,image,result.regions).toDataURL('image/png');
+      const minSize=Math.min(...result.regions.map(r=>r.renderedFontSize||16));
+      const denseText=(result.translation?.length??0)>=240&&minSize<=15;
+      this.attach(job.image,job.src,image,result,output,job.viewportOverlay===true,denseText);
+      if(!batchMode){
+        const hint=denseText?`글자가 많은 이미지입니다. 툴바의 '텍스트 보기'를 누르면 크고 선명한 글씨로 읽고 복사할 수 있습니다.`:`이미지 위에 ${targetName(result.targetLanguage)} 식질을 적용했습니다. 툴바에서 텍스트 보기·보정·저장·원본 보기를 사용할 수 있습니다.`;
+        this.reportProgress({stage:'이미지 식질 완료',detail:hint,percent:100,state:'done',done:true});
+      }
       return {ok:true,translated:true};
-    }catch(error){if(job.epoch===this.epoch&&!message.batchLabel)this.notice(error.message,()=>this.start(message,job,error.retryToken),error);return {ok:false,error:error.message};}
+    }catch(error){if(job.epoch===this.epoch&&!batchMode)this.reportProgress({stage:'이미지 번역 실패',detail:error.message,percent:100,state:'error'},()=>this.start(message,job,error.retryToken),error);return {ok:false,error:error.message};}
   }
-  attach(target,src,image,result,dataUrl,viewportOverlay=false){
+  attach(target,src,image,result,dataUrl,viewportOverlay=false,denseText=false){
     this.remove(target);if(this.live.size>=20)this.remove(this.live.keys().next().value);
     const host=this.document.createElement('div');host.dataset.kbtOutput='image';host.style.cssText='position:fixed;z-index:2147483646;pointer-events:none;';const shadow=host.attachShadow({mode:'closed'});
-    const style=this.document.createElement('style');style.textContent=`:host{all:initial;color-scheme:light dark}img{display:block;width:100%;height:100%;object-fit:fill;pointer-events:none}img[hidden]{display:none}.toolbar{position:absolute;right:8px;top:8px;display:flex;gap:5px;align-items:center;padding:5px 7px;background:rgba(15,23,42,.88);backdrop-filter:blur(12px);color:#f1f5f9;border:1px solid rgba(148,163,184,.24);border-radius:12px;font:600 12px "Pretendard Variable",Pretendard,system-ui;pointer-events:auto;box-shadow:0 8px 24px rgba(0,0,0,.35)}button{font:600 12px "Pretendard Variable",Pretendard,system-ui;min-height:36px;background:rgba(30,41,59,.85);color:#f1f5f9;border:1px solid rgba(148,163,184,.25);border-radius:8px;padding:6px 10px;cursor:pointer;transition:background-color .15s ease,border-color .15s ease}button:hover{background:rgba(51,65,85,.95);border-color:#38bdf8}button:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}dialog{box-sizing:border-box;background:#ffffff;color:#0f172a;border:1px solid rgba(15,23,42,.14);border-radius:18px;padding:22px;max-width:960px;width:calc(100vw - 32px);max-height:92vh;overflow:auto;pointer-events:auto;box-shadow:0 24px 64px rgba(15,23,42,.35)}@media(prefers-color-scheme:dark){dialog{background:#131a29;color:#f1f5f9;border-color:rgba(148,163,184,.22);box-shadow:0 24px 64px rgba(0,0,0,.7)}}dialog::backdrop{background:rgba(2,6,23,.65);backdrop-filter:blur(4px)}dialog h2{font:750 18px "Pretendard Variable",Pretendard,system-ui;margin:0 0 14px;letter-spacing:-.02em}dialog .close{float:right;background:transparent;color:inherit;border-color:rgba(148,163,184,.28)}${EDITOR_CSS}`;
-    const overlay=this.document.createElement('img');overlay.src=dataUrl;overlay.alt=result.translation.slice(0,12000);const toolbar=this.document.createElement('div');toolbar.className='toolbar';toolbar.append(languageBadge(this.document,result.sourceLanguage));
-    const state={host,shadow,overlay,toolbar,target,src,image,result,dataUrl,original:false,viewportOverlay};
-    const button=(label,onclick)=>{const el=this.document.createElement('button');el.textContent=label;el.onclick=onclick;toolbar.append(el);return el;};
-    button('보정',()=>this.edit(state));button('PNG 저장',()=>downloadImage(state.dataUrl));const toggle=button('원본 보기',()=>{state.original=!state.original;overlay.hidden=state.original;toggle.textContent=state.original?'식질 보기':'원본 보기';});button('닫기',()=>this.remove(target));
-    shadow.append(style,overlay,toolbar);this.document.documentElement.append(host);this.live.set(target,state);if(!viewportOverlay)this.resize.observe(target);this.refresh();
+    const style=this.document.createElement('style');style.textContent=`:host{all:initial;color-scheme:light dark}img{display:block;width:100%;height:100%;object-fit:fill;pointer-events:none}img[hidden],.reader[hidden]{display:none}.reader{position:absolute;inset:0;box-sizing:border-box;padding:58px 20px 20px;overflow:auto;pointer-events:auto;background:rgba(13,19,33,.94);backdrop-filter:blur(12px);color:#f1f5f9;font:500 15.5px/1.72 "Pretendard Variable",Pretendard,"Noto Sans KR","Malgun Gothic",sans-serif;white-space:pre-wrap;word-break:keep-all;user-select:text;border:1px solid rgba(56,189,248,.35);border-radius:10px;box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}.reader-bar{position:sticky;top:-42px;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(148,163,184,.2);font-size:12.5px;color:#94a3b8}.reader-copy{min-height:30px;padding:4px 10px;font-size:12px;background:rgba(37,99,235,.88);border-color:transparent;color:#fff}.reader-copy:hover{background:#2563eb}.toolbar{position:absolute;right:8px;top:8px;z-index:2;display:flex;gap:5px;align-items:center;flex-wrap:wrap;padding:5px 7px;background:rgba(15,23,42,.88);backdrop-filter:blur(12px);color:#f1f5f9;border:1px solid rgba(148,163,184,.24);border-radius:12px;font:600 12px "Pretendard Variable",Pretendard,system-ui;pointer-events:auto;box-shadow:0 8px 24px rgba(0,0,0,.35)}button{font:600 12px "Pretendard Variable",Pretendard,system-ui;min-height:34px;background:rgba(30,41,59,.85);color:#f1f5f9;border:1px solid rgba(148,163,184,.25);border-radius:8px;padding:6px 10px;cursor:pointer;transition:background-color .15s ease,border-color .15s ease}button.accent{background:linear-gradient(135deg,#2563eb,#0891b2);border-color:transparent;color:#fff}button:hover{background:rgba(51,65,85,.95);border-color:#38bdf8}button.accent:hover{filter:brightness(1.08)}button:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}dialog{box-sizing:border-box;background:#ffffff;color:#0f172a;border:1px solid rgba(15,23,42,.14);border-radius:18px;padding:22px;max-width:960px;width:calc(100vw - 32px);max-height:92vh;overflow:auto;pointer-events:auto;box-shadow:0 24px 64px rgba(15,23,42,.35)}@media(prefers-color-scheme:dark){dialog{background:#131a29;color:#f1f5f9;border-color:rgba(148,163,184,.22);box-shadow:0 24px 64px rgba(0,0,0,.7)}}dialog::backdrop{background:rgba(2,6,23,.65);backdrop-filter:blur(4px)}dialog h2{font:750 18px "Pretendard Variable",Pretendard,system-ui;margin:0 0 14px;letter-spacing:-.02em}dialog .close{float:right;background:transparent;color:inherit;border-color:rgba(148,163,184,.28)}${EDITOR_CSS}`;
+    const overlay=this.document.createElement('img');overlay.src=dataUrl;overlay.alt=result.translation.slice(0,12000);
+    const reader=this.document.createElement('div');reader.className='reader';reader.hidden=true;
+    const readerBar=this.document.createElement('div');readerBar.className='reader-bar';
+    const readerHint=this.document.createElement('span');readerHint.textContent=`번역 텍스트 (${targetName(result.targetLanguage)})`;
+    const copyBtn=this.document.createElement('button');copyBtn.type='button';copyBtn.className='reader-copy';copyBtn.textContent='전체 복사';
+    const readerText=this.document.createElement('div');readerText.textContent=result.translation||result.regions.map(r=>r.translation).join('\n\n');
+    copyBtn.onclick=async()=>{try{await navigator.clipboard.writeText(readerText.textContent);copyBtn.textContent='복사됨';setTimeout(()=>{copyBtn.textContent='전체 복사';},1500);}catch{copyBtn.textContent='드래그해 복사';}};
+    readerBar.append(readerHint,copyBtn);reader.append(readerBar,readerText);
+    const toolbar=this.document.createElement('div');toolbar.className='toolbar';toolbar.append(languageBadge(this.document,result.sourceLanguage));
+    const state={host,shadow,overlay,reader,toolbar,target,src,image,result,dataUrl,original:false,reading:false,viewportOverlay};
+    const button=(label,onclick,cls='')=>{const el=this.document.createElement('button');el.textContent=label;if(cls)el.className=cls;el.onclick=onclick;toolbar.append(el);return el;};
+    const readerToggle=button('텍스트 보기',()=>{
+      state.reading=!state.reading;
+      reader.hidden=!state.reading;
+      if(state.reading){state.original=false;overlay.hidden=true;toggle.textContent='원본 보기';readerToggle.textContent='식질 보기';}
+      else{overlay.hidden=false;readerToggle.textContent='텍스트 보기';}
+    },denseText?'accent':'');
+    button('보정',()=>this.edit(state));button('PNG 저장',()=>downloadImage(state.dataUrl));
+    const toggle=button('원본 보기',()=>{
+      state.original=!state.original;
+      if(state.original){state.reading=false;reader.hidden=true;readerToggle.textContent='텍스트 보기';}
+      overlay.hidden=state.original;
+      toggle.textContent=state.original?'식질 보기':'원본 보기';
+    });
+    button('닫기',()=>this.remove(target));
+    shadow.append(style,overlay,reader,toolbar);this.document.documentElement.append(host);this.live.set(target,state);if(!viewportOverlay)this.resize.observe(target);this.refresh();
   }
   edit(state){
     if(state.dialog?.isConnected){state.dialog.showModal();return;}const dialog=this.document.createElement('dialog');const close=this.document.createElement('button');close.className='close';close.textContent='닫기';close.onclick=()=>dialog.close();const title=this.document.createElement('h2');title.textContent='이미지 식질 보정';dialog.setAttribute('aria-label',title.textContent);const container=this.document.createElement('div');dialog.append(close,title,container);state.shadow.append(dialog);state.dialog=dialog;

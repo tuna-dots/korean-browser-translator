@@ -28,6 +28,24 @@ const panelStyle=`
   .variant-text{font-size:15px;line-height:1.55;}.composer-variant .source{font-size:12px;margin:7px 0 10px;line-height:1.45;}
   .variant-actions{justify-content:flex-end;}.variant-actions button{font-size:12px;min-height:34px;padding:6px 11px;}
   .composer-status{margin:8px 16px 0;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere;}
+  .progress-box{margin:12px 16px 4px;padding:12px 14px;background:var(--surface);border:1px solid var(--line);border-radius:14px;display:grid;gap:8px;}
+  .progress-box[hidden]{display:none;}
+  .progress-top{display:flex;align-items:center;justify-content:space-between;gap:10px;}
+  .progress-stage{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13.5px;color:var(--ink);min-width:0;}
+  .progress-timer{font-variant-numeric:tabular-nums;font-size:12px;font-weight:600;color:var(--muted);flex-shrink:0;}
+  .progress-dot{width:14px;height:14px;border-radius:50%;box-sizing:border-box;flex-shrink:0;border:2px solid color-mix(in srgb,var(--accent) 26%,transparent);border-top-color:var(--accent);animation:kbt-spin .85s linear infinite;}
+  .progress-box[data-state="waiting"] .progress-dot{border-top-color:#fbbf24;border-color:rgba(251,191,36,.28);border-top-color:#fbbf24;}
+  .progress-box[data-state="done"] .progress-dot{animation:none;border:0;background:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.22);}
+  .progress-box[data-state="error"] .progress-dot{animation:none;border:0;background:#ef4444;box-shadow:0 0 0 3px rgba(239,68,68,.22);}
+  .progress-track{height:6px;border-radius:999px;background:color-mix(in srgb,var(--ink) 10%,transparent);overflow:hidden;position:relative;}
+  .progress-fill{height:100%;width:12%;border-radius:999px;background:linear-gradient(90deg,var(--accent-btn),var(--accent));transition:width .35s cubic-bezier(.22,1,.36,1);position:relative;}
+  .progress-box[data-state="working"] .progress-fill::after,.progress-box[data-state="waiting"] .progress-fill::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.35),transparent);animation:kbt-shimmer 1.4s ease-in-out infinite;}
+  .progress-box[data-state="done"] .progress-fill{background:linear-gradient(90deg,#059669,#10b981);}
+  .progress-box[data-state="error"] .progress-fill{background:linear-gradient(90deg,#dc2626,#f87171);}
+  .progress-detail{font-size:12.5px;line-height:1.45;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere;}
+  @keyframes kbt-spin{to{transform:rotate(360deg)}}
+  @keyframes kbt-shimmer{0%{transform:translateX(-100%)}100%{transform:translateX(100%)}}
+  @media(prefers-reduced-motion:reduce){.progress-dot,.progress-fill::after{animation:none!important}}
 `;
 
 let currentTheme='dark';
@@ -44,18 +62,30 @@ export function createTranslationPanel(document,title){
   const controls=create('div');controls.className='header-actions';
   const theme=create('div');theme.className='theme';theme.setAttribute('role','group');theme.setAttribute('aria-label','보조창 테마');
   let closeTimer;
+  let elapsedTimer;
+  let progressStart=0;
+  function stopElapsed(){
+    clearInterval(elapsedTimer);
+    elapsedTimer=undefined;
+  }
   function cancelAutoClose(){
     clearTimeout(closeTimer);
     closeTimer=undefined;
   }
   function close(){
     cancelAutoClose();
+    stopElapsed();
     host.remove();
   }
-  function closeAfterCompletion(){
+  function closeAfterCompletion(delay=1800){
     if(!host.isConnected)return;
     cancelAutoClose();
-    closeTimer=setTimeout(close,1500);
+    closeTimer=setTimeout(close,delay);
+  }
+  function formatElapsed(ms){
+    const total=Math.max(0,Math.floor(ms/1000));
+    const min=Math.floor(total/60),sec=total%60;
+    return `${min}:${String(sec).padStart(2,'0')}`;
   }
   function updateTheme(){
     section.dataset.theme=currentTheme;
@@ -71,14 +101,51 @@ export function createTranslationPanel(document,title){
   }
   const closeButton=create('button');closeButton.type='button';closeButton.className='close';closeButton.textContent='닫기';closeButton.onclick=close;
   controls.append(theme,closeButton);header.append(heading,controls);
+  const progressBox=create('div');progressBox.className='progress-box';progressBox.hidden=true;
+  const progressTop=create('div');progressTop.className='progress-top';
+  const progressStage=create('div');progressStage.className='progress-stage';
+  const progressDot=create('span');progressDot.className='progress-dot';progressDot.setAttribute('aria-hidden','true');
+  const progressTitle=create('span');
+  progressStage.append(progressDot,progressTitle);
+  const progressTimer=create('span');progressTimer.className='progress-timer';
+  progressTop.append(progressStage,progressTimer);
+  const progressTrack=create('div');progressTrack.className='progress-track';
+  const progressFill=create('div');progressFill.className='progress-fill';
+  progressTrack.append(progressFill);
+  const progressDetail=create('div');progressDetail.className='progress-detail';
+  progressBox.append(progressTop,progressTrack,progressDetail);
+
+  function setProgress({stage='',detail='',percent=15,state='working',resetTimer=false}={}){
+    cancelAutoClose();
+    progressBox.hidden=false;
+    progressBox.dataset.state=state;
+    progressTitle.textContent=stage||'처리 중…';
+    progressDetail.textContent=detail||'';
+    progressDetail.hidden=!detail;
+    const clamped=Math.max(4,Math.min(100,Math.round(Number(percent)||0)));
+    progressFill.style.width=`${clamped}%`;
+    if(resetTimer||!progressStart)progressStart=Date.now();
+    progressTimer.textContent=formatElapsed(Date.now()-progressStart);
+    if(state==='working'||state==='waiting'){
+      if(!elapsedTimer)elapsedTimer=setInterval(()=>{if(!host.isConnected){stopElapsed();return;}progressTimer.textContent=formatElapsed(Date.now()-progressStart);},1000);
+    }else{
+      stopElapsed();
+    }
+  }
+  function clearProgress(){
+    stopElapsed();
+    progressStart=0;
+    progressBox.hidden=true;
+  }
+
   const body=create('div');body.className='body';body.setAttribute('aria-live','polite');
   const actions=create('div');actions.className='actions';
   section.addEventListener('keydown',event=>{if(event.key==='Escape'){event.stopPropagation();close();}});
-  section.append(header,body,actions);root.append(style,section);updateTheme();
+  section.append(header,progressBox,body,actions);root.append(style,section);updateTheme();
   document.documentElement.append(host);
   themeLoad??=Promise.resolve(chrome.storage.local.get(themeKey)).then(saved=>{
     if(!changedTheme&&saved?.[themeKey]==='light')currentTheme='light';
   }).catch(()=>{});
   void themeLoad.then(()=>{if(host.isConnected)updateTheme();});
-  return {host,body,actions,close,closeAfterCompletion,cancelAutoClose};
+  return {host,body,actions,close,closeAfterCompletion,cancelAutoClose,setProgress,clearProgress};
 }

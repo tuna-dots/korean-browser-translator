@@ -2,7 +2,7 @@ import { HOST, DEFAULTS, validateTexts, validateComposerRevision, validateSettin
 import {autoSiteAllowed,normalizeDomain,domainOrigins,domainMatches,builtInSite} from '../shared/auto-sites.mjs';
 import {fetchOriginalImage} from './original-image.mjs';
 import {replaceXDraft} from './x-draft.mjs';
-let port; const pending=new Map(); let sequence=0;
+let port; let portReady=false; const pending=new Map(); let sequence=0;
 let siteUpdate=Promise.resolve();let autoScriptKey;let permissionEpoch=0;
 function updateAutoScripts(settings){
   siteUpdate=siteUpdate.catch(()=>{}).then(async()=>{
@@ -57,12 +57,14 @@ function retryError(error,message,sender){
 }
 const pageActions=new Set(['AUTO_TRANSLATE','TEXT_TRANSLATE','TITLE_TRANSLATE','COMPOSER_TRANSLATE','REPLACE_X_DRAFT','CANCEL_TRANSLATION','GET_PUBLIC_STATE','IMAGE_TRANSLATE','RETRY_TRANSLATION']);
 const privileged=new Set(['status','models','login','cancelLogin','switchAccount','logout','settings','pause','resume','ocrLanguages','clearCache','image','ocr','setProviderKey','detectCli']);
-function native(action, payload={}) {
+function native(action, payload={}, attempt=0) {
   if(!port) {
     try { port=chrome.runtime.connectNative(HOST); }
     catch {return Promise.reject(new AppError('host_missing','로컬 보조 프로그램을 설치해 주세요.'));}
     let startupError;
-    port.onMessage.addListener(message=>{
+    const currentPort=port;
+    currentPort.onMessage.addListener(message=>{
+      portReady=true;
       if(message.event){
         if(message.event.type==='error'&&message.event.error?.code==='host_busy')startupError=message.event.error;
         handleEvent(message.event);return;
@@ -70,15 +72,29 @@ function native(action, payload={}) {
       const task=pending.get(message.id);if(!task)return;clearTimeout(task.timer);pending.delete(message.id);
       if(message.ok)task.resolve(message.result);else task.reject(new AppError(message.error?.code??'host_error',message.error?.message??'보조 프로그램 처리에 실패했습니다.',message.error??{}));
     });
-    port.onDisconnect.addListener(()=>{
-      void chrome.runtime.lastError;port=null;
+    currentPort.onDisconnect.addListener(()=>{
+      void chrome.runtime.lastError;
+      const wasReady=portReady;
+      if(port===currentPort){port=null;portReady=false;}
       const error=startupError?new AppError(startupError.code,startupError.message):new AppError('host_missing','로컬 보조 프로그램에 연결할 수 없습니다. 설치 안내를 확인해 주세요.');
-      for(const task of pending.values()){clearTimeout(task.timer);task.reject(error);}pending.clear();
-      chrome.storage.local.set({hostConnected:false,connectionError:error.message});chrome.action.setBadgeText({text:'!'});chrome.action.setBadgeBackgroundColor({color:'#B91C1C'});
+      const tasks=[...pending.values()];pending.clear();
+      let retriedAny=false;
+      for(const task of tasks){
+        clearTimeout(task.timer);
+        if(wasReady&&!startupError&&task.attempt===0&&task.action!=='login'){
+          retriedAny=true;
+          setTimeout(()=>native(task.action,task.payload,1).then(task.resolve,task.reject),220);
+        }else{
+          task.reject(error);
+        }
+      }
+      if(!retriedAny){
+        chrome.storage.local.set({hostConnected:false,connectionError:error.message});chrome.action.setBadgeText({text:'!'});chrome.action.setBadgeBackgroundColor({color:'#B91C1C'});
+      }
     });
   }
   const id=`${Date.now()}-${++sequence}`;
-  return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(id);reject(new AppError('request_timeout','요청 시간이 초과되었습니다. 연결과 요청 제한을 확인해 주세요.'));},195000);pending.set(id,{resolve,reject,timer});try{port.postMessage({id,action,...payload});}catch{clearTimeout(timer);pending.delete(id);reject(new AppError('host_missing','보조 프로그램 연결이 끊어졌습니다.'));}});
+  return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(id);reject(new AppError('request_timeout','요청 시간이 초과되었습니다. 연결과 요청 제한을 확인해 주세요.'));},195000);pending.set(id,{resolve,reject,timer,action,payload,attempt});try{port.postMessage({id,action,...payload});}catch{clearTimeout(timer);pending.delete(id);if(portReady&&attempt===0&&action!=='login'){port=null;portReady=false;setTimeout(()=>native(action,payload,1).then(resolve,reject),220);}else{reject(new AppError('host_missing','보조 프로그램 연결이 끊어졌습니다.'));}}});
 }
 async function sync() {
   const state=await native('status');
@@ -161,7 +177,11 @@ async function handle(message,sender,retry=false,task) {
       await ensureContent(tab.id);if(message.action!=='restore'){const state=await sync();if(state.queue.paused)await native('resume');await sync();}return chrome.tabs.sendMessage(tab.id,{type:'MANUAL_ACTION',action:message.action},{frameId:0});
     }
     if(message.type==='RESULT_DATA') {const key=`result:${message.key}`;const value=(await chrome.storage.session.get(key))[key];await chrome.storage.session.remove(key);return value??{};}
-    if(message.type==='RESULT_IMAGE') {const value=await imageTranslate(message.dataUrl,message.mode,message.typeset===true);return value;}
+    if(message.type==='RESULT_IMAGE') {
+      const streamId=message.streamId&&sender.tab?.id?crypto.randomUUID():undefined;
+      if(streamId)translationRoutes.set(streamId,{clientId:message.streamId,tabId:sender.tab.id,frameId:sender.frameId,documentId:sender.documentId});
+      try{return await imageTranslate(message.dataUrl,message.mode,message.typeset===true,streamId);}finally{if(streamId)translationRoutes.delete(streamId);}
+    }
     if(message.type==='TRANSLATE_TEXT') {validateTexts(message.texts);const state=await sync();if(state.queue.paused)await native('resume');return native('translate',{texts:message.texts});}
     throw new AppError('forbidden','허용되지 않은 명령입니다.');
   }
@@ -244,6 +264,8 @@ async function cropImage(tab,info) {
     reply=await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_RECT',src:info.srcUrl??'',fallbackLargest:true},{frameId:0}).catch(()=>null);
   }
   if(!reply?.job)throw new AppError('image_not_visible','현재 화면에서 번역할 이미지를 찾지 못했습니다. 이미지가 보이도록 스크롤한 뒤 다시 시도해 주세요.');
+  const sendProgress=(stage,detail,percent)=>chrome.tabs.sendMessage(tab.id,{type:'IMAGE_PROGRESS',stage,detail,percent,resetTimer:percent<=15},{frameId:0}).catch(()=>{});
+  void sendProgress('1단계 · 이미지 준비 중','원본 이미지를 불러오는 중입니다…',12);
   const fetchUrl=info.srcUrl||reply.srcUrl||'';
   const originalImage=(reply.dataUrl||reply.viewportFallback||!fetchUrl||/^(?:canvas|bg|viewport):/.test(fetchUrl))?null:await fetchOriginalImage(fetchUrl).catch(()=>null);
   if(!reply.dataUrl&&!originalImage&&!reply.rect&&!reply.scrollCapture)throw new AppError('image_not_visible','원본 이미지를 불러오지 못했습니다. 이미지를 저장해 번역해 주세요.');
@@ -255,6 +277,7 @@ async function cropImage(tab,info) {
       for(let step=0;step<10;step++){
         const [stillActive]=await chrome.tabs.query({active:true,windowId:tab.windowId});
         if(stillActive?.id!==tab.id)throw new AppError('image_not_visible','이미지가 있는 탭을 활성화한 뒤 다시 시도해 주세요.');
+        void sendProgress('1단계 · 긴 이미지 캡처 중',`화면을 스크롤하며 이미지를 캡처하는 중… (${step+1}번째 구간)`,Math.min(34,14+step*4));
         const pos=await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_SCROLL_STEP',job:reply.job,step},{frameId:0});
         if(!pos||pos.done)break;
         fullWidth=pos.fullWidth;fullHeight=pos.fullHeight;
@@ -274,6 +297,7 @@ async function cropImage(tab,info) {
   if(!reply.dataUrl&&!originalImage&&!captures){
     const [stillActive]=await chrome.tabs.query({active:true,windowId:tab.windowId});
     if(stillActive?.id!==tab.id)throw new AppError('image_not_visible','이미지가 있는 탭을 활성화한 뒤 다시 시도해 주세요.');
+    void sendProgress('1단계 · 화면 캡처 중','화면에 보이는 이미지 영역을 캡처하는 중…',24);
     shot=await chrome.tabs.captureVisibleTab(tab.windowId,{format:'png'});
   }
   const key=`ticket:${tab.id}:0`;const ticket=(await chrome.storage.session.get(key))[key];
@@ -294,11 +318,13 @@ async function translateAllImages(tab) {
     return;
   }
   await chrome.storage.session.set({[`image-ticket:${tab.id}:0`]:{jobs:items.map(item=>item.job),documentId:ticket.documentId,remaining:items.length*10,expires:Date.now()+900000}});
-  await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_BATCH_NOTICE',text:`페이지 이미지 ${items.length}장 번역을 시작합니다…`},{frameId:0}).catch(()=>{});
+  await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_PROGRESS',stage:`페이지 이미지 일괄 번역 (0/${items.length})`,detail:`페이지 이미지 ${items.length}장을 순서대로 번역합니다…`,percent:6,resetTimer:true},{frameId:0}).catch(()=>{});
   let translated=0,skipped=0,failed=0,lastCaptureAt=0;
   for(let idx=0;idx<items.length;idx++){
     const item=items[idx];
     const batchLabel=`페이지 이미지 (${idx+1}/${items.length})`;
+    const basePct=Math.round((idx/items.length)*100);
+    await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_PROGRESS',stage:`${batchLabel} · 이미지 준비 중`,detail:`${idx+1}번째 이미지를 불러오는 중입니다… (완료 ${translated}장${failed?`, 실패 ${failed}장`:''})`,percent:Math.max(8,basePct)},{frameId:0}).catch(()=>{});
     const fetchUrl=item.srcUrl||'';
     const originalImage=(item.dataUrl||!fetchUrl||/^(?:canvas|bg|viewport):/.test(fetchUrl))?null:await fetchOriginalImage(fetchUrl).catch(()=>null);
     let shot=null,captures=null,fullWidth=0,fullHeight=0;
@@ -323,7 +349,7 @@ async function translateAllImages(tab) {
     }
     const res=await chrome.tabs.sendMessage(tab.id,{
       type:'IMAGE_START',job:item.job,directImage:item.directImage===true,dataUrl:item.dataUrl,originalImage,screenshot:shot,captures,fullWidth,fullHeight,
-      rect:null,viewport:null,batchLabel,waitDone:true,
+      rect:null,viewport:null,batchLabel,batchIndex:idx,batchTotal:items.length,waitDone:true,
     },{documentId:ticket.documentId}).catch(()=>({ok:false}));
     if(res?.translated)translated++;
     else if(res?.empty)skipped++;
@@ -331,7 +357,7 @@ async function translateAllImages(tab) {
   }
   if(items[0])await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_SCROLL_RESTORE',job:items[0].job},{frameId:0}).catch(()=>{});
   const summary=`페이지 이미지 번역 완료: ${translated}장 식질${skipped?`, 글자 없음 ${skipped}장`:''}${failed?`, 실패 ${failed}장`:''}.`;
-  await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_BATCH_NOTICE',text:summary,done:true},{frameId:0}).catch(()=>{});
+  await chrome.tabs.sendMessage(tab.id,{type:'IMAGE_PROGRESS',stage:'페이지 이미지 번역 완료',detail:summary,percent:100,state:failed&&!translated?'error':'done',done:true},{frameId:0}).catch(()=>{});
 }
 chrome.contextMenus.onClicked.addListener(async(info,tab)=>{
   try {

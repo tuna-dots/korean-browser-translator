@@ -20,7 +20,7 @@ if(!globalThis.__koreanTranslator) {
   const activityTimer=setInterval(()=>activityView.render(),500);
   const view=new TranslationDOM(document);let settings={...DEFAULTS};let paused=true;let connected=false;let timer;let generation=0;let pageMode=false;const noticed=new Set();
   const pending=new Set();const observed=new Set();let panel;let failures=new WeakMap();
-  const images=new ImageOverlays(document,notice,()=>settings);
+  const images=new ImageOverlays(document,notice,()=>settings,noticeProgress);
   const scanComposers=createComposerButtons(document,builtInSite(location.hostname),getPanel,()=>settings);
   const expandText=createTextExpander(document,builtInSite(location.hostname));
   const batches=new Map();const reserved=new Set();let firstBatch=true;let chatTimer;let scanTimer;let suspended=false;let lifecycle=0;
@@ -178,7 +178,24 @@ if(!globalThis.__koreanTranslator) {
   function retryButton(box,retry,error){
     if(!retry)return;activity.offerRetry(retry,error);activityView.render();const button=document.createElement('button');button.type='button';button.className='retry';button.textContent='재번역';button.onclick=async()=>{if(button.disabled||activity.retrying)return;const advice=retryAdvice(error);if(advice){notice(advice);return;}activity.retries.delete(retry);button.disabled=true;button.textContent='재번역 중…';box.body.setAttribute('aria-busy','true');try{await retry();}catch(error){if(box.host.isConnected)notice(error.message,retry);}finally{button.disabled=false;button.textContent='재번역';box.body.removeAttribute('aria-busy');}};box.actions.append(button);
   }
-  function notice(text,retry,error,success=false){const box=getPanel('번역 알림');box.body.textContent=text;retryButton(box,retry,error);if(success)box.closeAfterCompletion();}
+  let progressPanel;
+  function noticeProgress(info,retry,error){
+    if(!progressPanel||!progressPanel.host.isConnected){
+      progressPanel=getPanel('이미지 번역 알림');
+    }
+    progressPanel.body.textContent='';
+    progressPanel.actions.replaceChildren();
+    progressPanel.setProgress({
+      stage:info.stage??'이미지 번역 중',
+      detail:info.detail??'',
+      percent:info.percent??20,
+      state:info.state??'working',
+      resetTimer:info.resetTimer===true,
+    });
+    retryButton(progressPanel,retry,error);
+    if(info.done)progressPanel.closeAfterCompletion(2400);
+  }
+  function notice(text,retry,error,success=false){progressPanel=null;const box=getPanel('번역 알림');box.clearProgress();box.body.textContent=text;retryButton(box,retry,error);if(success)box.closeAfterCompletion();}
   function getPanel(title) {
     panel?.close();
     panel=createTranslationPanel(document,title);
@@ -210,6 +227,7 @@ if(!globalThis.__koreanTranslator) {
     if(sender.id!==chrome.runtime.id)return;
     if(message.type==='TRANSLATION_PROGRESS') {
       activity.accept({type:message.phase??'progress',id:message.streamId});activityView.render();
+      images.handleStreamPhase(message.streamId,message.phase);
       const batch=batches.get(message.streamId);if(message.item&&batch&&!batch.cancelled&&batch.epoch===generation){advanceChat(batch);batch.preview.accept(message.item);}respond({received:true});return;
     }
     if(message.type==='KBT_PING'){respond({ready:true});return;}
@@ -219,6 +237,9 @@ if(!globalThis.__koreanTranslator) {
     }
     if(message.type==='IMAGE_LIST_ALL') {
       respond(images.prepareAll());return;
+    }
+    if(message.type==='IMAGE_PROGRESS') {
+      noticeProgress(message);respond({ok:true});return;
     }
     if(message.type==='IMAGE_BATCH_NOTICE') {
       notice(message.text,undefined,undefined,message.done===true);respond({ok:true});return;

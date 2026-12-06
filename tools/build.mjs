@@ -6,7 +6,14 @@ import { build } from 'esbuild';
 async function copyIfChanged(source,target){
   const incoming=await fs.readFile(source);const existing=await fs.readFile(target).catch(()=>null);
   if(existing&&incoming.equals(existing))return;
-  await fs.copyFile(source,target);
+  try{await fs.copyFile(source,target);}
+  catch(error){
+    if(error?.code==='EBUSY'&&process.platform==='win32'&&target.endsWith('.exe')){
+      spawnSync('taskkill',['/F','/IM',path.basename(target)],{windowsHide:true});
+      await new Promise(r=>setTimeout(r,250));
+      await fs.copyFile(source,target);
+    }else throw error;
+  }
 }
 const root=process.cwd();const out=path.join(root,'dist','한국어 번역기');await fs.mkdir(out,{recursive:true});
 const manifest=JSON.parse(await fs.readFile('extension/manifest.json','utf8'));
